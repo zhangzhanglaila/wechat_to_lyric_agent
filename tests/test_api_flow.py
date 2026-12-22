@@ -8,7 +8,6 @@ from backend.schemas.generate import GenerateRequest
 from backend.services.chat_parser import analyze_chat
 from backend.services.demo_data import demo_lyric_payload
 from backend.services.llm_client import LLMError
-from backend.services.lyric_engine import build_judge_prompt, parse_judge
 from backend.services.singer import stream_sing_async
 from backend.schemas.sing import SingRequest
 
