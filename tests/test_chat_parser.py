@@ -108,3 +108,45 @@ def test_system_and_emoji_messages_excluded_from_golden_lines():
     joined = "\n".join(summary.golden_lines)
     assert "撤回" not in joined
     assert "再见" in joined or "记得" in joined
+
+
+def test_weighted_emotion_detection_and_negation():
+    from backend.services.chat_parser import detect_emotion
+
+    emo, scores = detect_emotion("分手后的聊天记录，最后一句是再也不见")
+    assert emo == "sadness"
+    assert scores["sadness"] > 0.5
+    assert scores["nostalgic"] == 0.0
+
+    # 否定：不开心 / 不想你
+    emo2, scores2 = detect_emotion("我不开心，一点都不想你")
+    assert emo2 == "sadness"
+    assert scores2["joy"] < 0.1 and scores2["warmth"] < 0.1
+
+    # 正向情感：温暖 > 喜悦 的同分优先级
+    emo3, _ = detect_emotion("亲爱的，新年快乐！")
+    assert emo3 == "warmth"
+
+    # 空/无情绪词回落
+    emo4, _ = detect_emotion("嗯")
+    assert emo4 == "nostalgic"
+
+
+def test_relationship_detection():
+    from backend.services.chat_parser import analyze_chat, detect_relationship
+
+    text = open("examples/example_chat.txt", encoding="utf-8").read()
+    summary = analyze_chat(text)
+    assert summary.relationship == "恋人"
+    assert "恋人" in summary.story_hint
+    assert "关系推测：恋人" in summary.to_prompt_block()
+    assert detect_relationship("兄弟，今晚开黑吗") == "朋友"
+    assert detect_relationship("今天天气不错") == ""
+
+
+def test_emotion_and_relationship_in_summary_dict():
+    text = open("examples/example_chat.txt", encoding="utf-8").read()
+    summary = analyze_chat(text)
+    d = summary.to_dict()
+    assert d["relationship"] == "恋人"
+    assert d["emotion"] in ("warmth", "joy")

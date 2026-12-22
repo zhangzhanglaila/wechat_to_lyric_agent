@@ -62,6 +62,7 @@ class ChatSummary:
     time_span: str = ""
     emotion: str = "nostalgic"
     emotion_scores: Dict[str, float] = field(default_factory=dict)
+    relationship: str = ""
     story_hint: str = ""
     messages: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -75,6 +76,7 @@ class ChatSummary:
             "time_span": self.time_span,
             "emotion": self.emotion,
             "emotion_scores": self.emotion_scores,
+            "relationship": self.relationship,
             "story_hint": self.story_hint,
         }
 
@@ -83,6 +85,8 @@ class ChatSummary:
         lines: List[str] = []
         names = " / ".join(p["name"] for p in self.participants[:6]) or "未知"
         lines.append(f"【聊天素材】共 {self.message_count} 条消息，说话人：{names}")
+        if self.relationship:
+            lines.append(f"关系推测：{self.relationship}")
         if self.time_span:
             lines.append(f"时间跨度：{self.time_span}")
         if self.keywords:
@@ -109,17 +113,59 @@ class ChatSummary:
         return "\n".join(lines)
 
 
-# ==================== 情绪词典 ====================
+# ==================== 情绪词典（加权 + 否定处理） ====================
 
-EMOTION_LEXICON: Dict[str, List[str]] = {
-    "sadness": ["分手", "再也不见", "再见", "难过", "哭", "泪", "心痛", "遗憾", "错过", "失落", "离开", "结束", "回不去", "算了", "对不起", "别了", "不爱", "累了", "散了"],
-    "nostalgic": ["以前", "曾经", "那年", "记得", "回忆", "第一次", "当初", "小时候", "照片", "以前我们", "那时候", "很久", "好久"],
-    "joy": ["开心", "快乐", "幸福", "美好", "甜蜜", "喜欢", "爱你", "哈哈", "太好了", "期待", "生日", "节日快乐", "新年快乐"],
-    "anger": ["生气", "凭什么", "为什么", "过分", "讨厌", "恨", "烦", "吵", "滚", "受够", "不公平"],
-    "warmth": ["温暖", "谢谢", "想你", "拥抱", "陪", "照顾", "心疼", "早安", "晚安", "辛苦", "礼物", "一起"],
-    "loneliness": ["孤独", "寂寞", "一个人", "没人", "空", "失眠", "深夜", "凌晨"],
-    "hope": ["希望", "相信", "未来", "梦想", "一起", "以后", "约定", "加油", "等", "下次", "明年", "以后"],
-    "regret": ["如果", "要是", "当初", "本该", "后悔", "早知", "要是那时", "应该"],
+EMOTION_WEIGHTS: Dict[str, Dict[str, float]] = {
+    "sadness": {
+        "分手": 3.0, "再也不见": 3.0, "再见": 1.2, "难过": 2.0, "哭": 1.5, "泪": 1.0,
+        "心痛": 2.5, "遗憾": 1.5, "错过": 1.5, "失落": 1.5, "离开": 1.2, "结束": 1.0,
+        "回不去": 2.0, "算了": 1.0, "对不起": 1.0, "不爱": 2.0, "累了": 1.0, "散了": 1.5,
+    },
+    "nostalgic": {
+        "以前": 1.0, "曾经": 1.2, "那年": 1.2, "记得": 1.5, "回忆": 1.2, "第一次": 1.5,
+        "当初": 1.2, "小时候": 1.2, "照片": 1.0, "那时候": 1.2, "很久": 0.8, "好久": 0.8,
+    },
+    "joy": {
+        "开心": 1.5, "快乐": 1.5, "幸福": 2.0, "美好": 1.0, "甜蜜": 1.5, "喜欢": 1.2,
+        "爱你": 2.0, "哈哈": 0.5, "太好了": 1.0, "期待": 1.0, "生日": 0.8,
+        "新年快乐": 1.5, "节日快乐": 1.5,
+    },
+    "anger": {
+        "生气": 1.5, "凭什么": 2.0, "讨厌": 1.5, "恨": 1.5, "烦": 0.8, "吵": 0.8,
+        "滚": 1.5, "受够": 2.0, "不公平": 1.5,
+    },
+    "warmth": {
+        "温暖": 1.5, "谢谢": 1.2, "想你": 1.5, "拥抱": 1.5, "陪我": 1.2, "陪": 1.0,
+        "照顾": 1.2, "心疼": 1.5, "早安": 0.8, "晚安": 1.0, "辛苦": 1.0, "礼物": 1.2,
+        "一起": 1.0, "亲爱的": 1.8, "爱你哟": 1.5, "拉钩": 1.5,
+    },
+    "loneliness": {
+        "孤独": 2.0, "寂寞": 2.0, "一个人": 1.5, "没人": 1.5, "失眠": 1.5,
+        "深夜": 1.0, "凌晨": 1.0,
+    },
+    "hope": {
+        "希望": 1.2, "相信": 1.0, "未来": 1.0, "梦想": 1.0, "以后": 0.8, "约定": 1.0,
+        "加油": 1.2, "下次": 0.8, "明年": 0.8, "说定了": 1.2, "绝不反悔": 1.2,
+    },
+    "regret": {
+        "如果": 0.8, "要是": 1.2, "当初": 1.0, "本该": 1.5, "后悔": 2.0, "早知": 2.0,
+        "应该": 0.6,
+    },
+}
+
+# 兼容旧代码：词表形式（singer 等模块引用）
+EMOTION_LEXICON: Dict[str, List[str]] = {k: list(v.keys()) for k, v in EMOTION_WEIGHTS.items()}
+
+# 否定前缀（出现在情绪词前 1~2 字时反转）
+_NEGATIONS = ("不", "没", "别", "未", "不再", "没有", "从不", "并不", "不太", "不是")
+_POSITIVE_EMOTIONS = ("joy", "warmth", "hope")
+_NEGATIVE_EMOTIONS = ("sadness", "anger", "loneliness", "regret")
+
+# 关系线索
+_RELATIONSHIP_CUES = {
+    "恋人": ["亲爱的", "宝贝", "老公", "老婆", "爱你", "在一起", "想你", "抱抱", "约会", "恋爱", "男朋友", "女朋友"],
+    "家人": ["妈妈", "爸爸", "妈", "爸", "儿子", "女儿", "回家", "家人", "奶奶", "爷爷"],
+    "朋友": ["兄弟", "姐妹", "哥们", "室友", "开黑", "约饭", "聚餐", "闺蜜", "同学"],
 }
 
 # 常见聊天填充词，建关键词时过滤
@@ -485,15 +531,76 @@ def _extract_golden_lines(messages: List[ChatMessage], limit: int = 5) -> Tuple[
     return golden[:limit], last_msg
 
 
-def _detect_emotion(text: str) -> Tuple[str, Dict[str, float]]:
-    scores: Dict[str, float] = {}
-    for emotion, words in EMOTION_LEXICON.items():
-        hits = sum(1 for w in words if w in text)
-        scores[emotion] = round(min(1.0, hits * 0.2), 2)
-    if max(scores.values(), default=0) == 0:
+def detect_emotion(text: str) -> Tuple[str, Dict[str, float]]:
+    """
+    加权情绪检测：
+    - 多字词优先、命中的字符区间不重复计分（避免「再也不见」被「再见」重复计数）
+    - 否定前缀（不开心 / 不想你）把正向情绪权重部分转给伤感，反之亦然
+    - 每个词最多计 2 次，避免单句刷屏
+    - 同分时按 温暖 > 喜悦 > 怀旧 > 希望 > 遗憾 的优先级
+    """
+    text = text or ""
+    raw: Dict[str, float] = {emo: 0.0 for emo in EMOTION_WEIGHTS}
+    used = [False] * len(text)
+
+    # 所有词按长度降序匹配
+    pairs = []
+    for emo, words in EMOTION_WEIGHTS.items():
+        for word, weight in words.items():
+            pairs.append((word, emo, weight))
+    pairs.sort(key=lambda x: -len(x[0]))
+
+    counts: Dict[Tuple[str, str], int] = {}
+    for word, emo, weight in pairs:
+        if counts.get((emo, word), 0) >= 2:
+            continue
+        start = 0
+        while True:
+            idx = text.find(word, start)
+            if idx < 0:
+                break
+            start = idx + len(word)
+            if any(used[idx:idx + len(word)]):
+                continue
+            for k in range(idx, idx + len(word)):
+                used[k] = True
+            if counts.get((emo, word), 0) >= 2:
+                break
+            counts[(emo, word)] = counts.get((emo, word), 0) + 1
+            prefix = text[max(0, idx - 2):idx]
+            negated = any(prefix.endswith(neg) for neg in _NEGATIONS)
+            if negated:
+                if emo in _POSITIVE_EMOTIONS:
+                    raw["sadness"] += weight * 0.6
+                elif emo in _NEGATIVE_EMOTIONS:
+                    raw["joy"] += weight * 0.4
+                # 被否定的词本身不计分
+            else:
+                raw[emo] += weight
+
+    scores = {emo: round(min(1.0, val / 8.0), 2) for emo, val in raw.items()}
+    best = max(raw.values(), default=0.0)
+    if best <= 0:
         return "nostalgic", scores
-    primary = max(scores, key=scores.get)
+    priority = {"warmth": 0, "joy": 1, "nostalgic": 2, "hope": 3, "regret": 4, "sadness": 5, "anger": 6, "loneliness": 7}
+    candidates = [emo for emo, val in raw.items() if val >= best * 0.92]
+    primary = min(candidates, key=lambda e: priority.get(e, 99))
     return primary, scores
+
+
+def _detect_emotion(text: str) -> Tuple[str, Dict[str, float]]:
+    """兼容旧调用名。"""
+    return detect_emotion(text)
+
+
+def detect_relationship(text: str) -> str:
+    """从聊天文本粗判人物关系（恋人 / 家人 / 朋友），无明确线索返回空字符串。"""
+    text = text or ""
+    scores = {rel: sum(1 for cue in cues if cue in text) for rel, cues in _RELATIONSHIP_CUES.items()}
+    best_rel = max(scores, key=scores.get)
+    if scores[best_rel] == 0:
+        return ""
+    return best_rel
 
 
 def _time_span(messages: List[ChatMessage]) -> str:
@@ -507,7 +614,9 @@ def _time_span(messages: List[ChatMessage]) -> str:
     return f"{start.strftime('%Y-%m-%d')} ~ {end.strftime('%Y-%m-%d')}"
 
 
-def _build_story_hint(participants: List[Dict[str, Any]], last_message: str, keywords: List[str]) -> str:
+def _build_story_hint(
+    participants: List[Dict[str, Any]], last_message: str, keywords: List[str], relationship: str = ""
+) -> str:
     names = [p["name"] for p in participants if p.get("name")]
     if len(names) >= 2:
         who = f"{names[0]} 与 {names[1]}"
@@ -515,7 +624,8 @@ def _build_story_hint(participants: List[Dict[str, Any]], last_message: str, key
         who = names[0]
     else:
         who = "对话双方"
-    parts = [f"{who}之间的对话"]
+    label = f"（{relationship}）" if relationship else ""
+    parts = [f"{who}{label}之间的对话"]
     if keywords:
         parts.append("围绕「" + "、".join(keywords[:5]) + "」")
     if last_message:
@@ -535,7 +645,8 @@ def summarize(messages: List[ChatMessage], max_excerpt_messages: int = 80) -> Ch
     corpus = "\n".join(m.content for m in meaningful)
     keywords = _extract_keywords([m.content for m in meaningful])
     golden, last_message = _extract_golden_lines(messages)
-    emotion, emotion_scores = _detect_emotion(corpus + "\n" + last_message)
+    emotion, emotion_scores = detect_emotion(corpus + "\n" + last_message)
+    relationship = detect_relationship(corpus)
 
     # 节选：优先保留头部与尾部，避免超长聊天撑爆 prompt
     if len(meaningful) > max_excerpt_messages:
@@ -553,7 +664,8 @@ def summarize(messages: List[ChatMessage], max_excerpt_messages: int = 80) -> Ch
         time_span=_time_span(messages),
         emotion=emotion,
         emotion_scores=emotion_scores,
-        story_hint=_build_story_hint(participants, last_message, keywords),
+        relationship=relationship,
+        story_hint=_build_story_hint(participants, last_message, keywords, relationship),
         messages=[
             {"speaker": m.speaker, "content": m.content}
             for m in excerpt

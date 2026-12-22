@@ -15,6 +15,9 @@ from backend.services.lyric_engine import (
     generate_lyrics,
     normalize_payload,
     parse_judge,
+    double_rhyme_rate,
+    resolve_rhyme_mode,
+    select_fewshot,
     to_lrc,
     to_plain_text,
     validate_payload,
@@ -224,3 +227,88 @@ async def test_generate_lyrics_rewrites_when_invalid():
     assert result.attempted_rewrite is True
     assert result.llm_calls == 2
     assert result.payload["title"] == "樱花与白裙"
+
+
+def test_rhyme_modes_even_all_aabb_abab():
+    even_lines = ["樱花开了 你没来", "白裙子 还停在脑海", "说好的 永远都在", "怎么就散成尘埃"]
+    ok, rate = check_rhyme(even_lines, "even")
+    assert ok and rate == 1.0
+    # 句句押（rap 模式）：奇数行不押韵 -> 押韵率不足
+    mixed = ["我假装一点都不在意", "白裙子 还停在脑海", "相册翻到 那一页樱花", "怎么就散成尘埃"]
+    ok_even, rate_even = check_rhyme(mixed, "even")
+    ok_all, rate_all = check_rhyme(mixed, "all")
+    assert ok_even and rate_even == 1.0
+    assert rate_all < 0.75
+
+    # AABB：前两行押 ai（来/海），后两行押 an（年/面）不押（花/去）
+    aabb_half = ["樱花开了 你没来", "白裙子 还停在脑海", "相册翻到 那一页樱花", "一句一句 都写成了过去"]
+    ok_aabb, rate_aabb = check_rhyme(aabb_half, "aabb")
+    assert rate_aabb == 0.5
+    ok_aabb2, rate_aabb2 = check_rhyme(["樱花开了 你没来", "白裙子 还停在脑海", "说好的 永远都在", "怎么就散成尘埃"], "aabb")
+    assert ok_aabb2 and rate_aabb2 == 1.0
+
+    # ABAB：1-3、2-4
+    abab = ["我说爱你不后悔", "你说我们不配", "流过泪也不后退", "可是爱已太贵"]
+    _, rate_abab = check_rhyme(abab, "abab")
+    assert rate_abab >= 0.5
+    assert check_rhyme(["x", "y"], "free") == (True, 1.0)
+
+
+def test_resolve_rhyme_mode_and_prompt_rules():
+    assert resolve_rhyme_mode("rap") == "all"
+    assert resolve_rhyme_mode("classical") == "aabb"
+    assert resolve_rhyme_mode("folk") == "even"
+    assert resolve_rhyme_mode("modern", "poem") == "free"
+
+    _, rap_user = build_lyric_messages("x", None, "rap")
+    assert "句句押韵" in rap_user
+    assert "双押" in rap_user
+    _, poem_user = build_lyric_messages("x", None, "classical", mode="poem")
+    assert "自由押韵" in poem_user
+    _, sad_user = build_lyric_messages("x", None, "douyin_sad")
+    assert "偶数行尾字押韵" in sad_user
+    _, chat_user = build_lyric_messages("x", _summary(), "douyin_sad")
+    assert "关系：" in chat_user
+    assert "恋人" in chat_user
+
+
+def test_per_style_fewshot_selection():
+    assert "出租屋" in select_fewshot("rap", "lyrics")
+    assert "行李箱" in select_fewshot("folk", "lyrics")
+    assert "操场" in select_fewshot("pop", "lyrics")
+    assert "站台" in select_fewshot("modern", "poem")
+    assert "樱花与白裙" in select_fewshot(None, "lyrics")
+    assert "樱花与白裙" in select_fewshot("douyin_sad", "lyrics")
+
+
+def test_normalize_payload_keeps_story():
+    raw = {
+        "title": "t",
+        "story": {"relationship": "恋人", "turning_point": "车站告别", "ending": "回程", "extra": "x"},
+        "sections": [{"type": "verse", "lines": ["第一行歌词", "第二行歌词"]}],
+    }
+    payload = normalize_payload(raw, "lyrics", "rap", None, "")
+    assert payload["story"] == {"relationship": "恋人", "turning_point": "车站告别", "ending": "回程"}
+
+
+def test_rap_validation_uses_all_rhyme_and_double_rhyme_score():
+    rap_payload = {
+        "title": "出租屋的月亮",
+        "sections": [
+            {"type": "verse", "lines": ["出租屋的灯 亮到凌晨三点半", "泡面泡软 我的脾气和晚饭", "合同签完 才发现是坑我半年", "他们说熬过今晚 明天就会变"]},
+            {"type": "chorus", "lines": ["出租屋的月亮 照着我这摊", "口袋比脸干净 心气却没断", "别人怎么看我 我懒得去管", "熬过今晚 明天就得算"]},
+            {"type": "chorus", "lines": ["出租屋的月亮 照着我这摊", "口袋比脸干净 心气却没断", "别人怎么看我 我懒得去管", "熬过今晚 明天就得算"]},
+        ],
+    }
+    issues = validate_payload(rap_payload, "lyrics", None, "rap")
+    assert not any("押韵" in x for x in issues), issues
+    score, details = evaluate_quality(rap_payload, "lyrics", None, "rap")
+    assert "double_rhyme" in details
+    assert score <= 1.0
+
+
+def test_double_rhyme_rate():
+    # 放弃(fang qi) / 忘记(wang ji)：ang + i 两字都押
+    lines = ["我从未想过要放弃", "可就是没有办法忘记"]
+    assert double_rhyme_rate(lines) == 1.0
+    assert double_rhyme_rate(["完全无关的一句", "另外完全不同的话"]) == 0.0

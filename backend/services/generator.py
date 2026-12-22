@@ -154,7 +154,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
             for chunk in _demo_chunks(to_plain_text(payload)):
                 yield emit("token", "", {"partial_text": chunk, "candidate_index": 1, "total": 1})
                 await asyncio.sleep(0.04)
-            score, details = evaluate_quality(payload, mode, summary)
+            score, details = evaluate_quality(payload, mode, summary, style)
             yield emit("final", "生成完成（Demo 模式）", _build_final(
                 request_id, mode, path, style, raw_text, summary, payload, score, details,
                 llm_calls=0, elapsed=time.time() - t0, demo=True,
@@ -202,7 +202,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
                 yield {"final_state": {"raw": raw, "parse_failed": True}}
                 return
             payload = normalize_payload(obj, mode, style, summary, raw_text)
-            issues = validate_payload(payload, mode, summary)
+            issues = validate_payload(payload, mode, summary, style)
             yield {"final_state": {"payload": payload, "issues": issues, "raw": raw}}
 
         # -------- Simple Mode --------
@@ -231,7 +231,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
                 from backend.services.lyric_engine import _fallback_payload
 
                 payload = _fallback_payload(state.get("raw", ""), raw_text, mode, style, summary)
-                issues = validate_payload(payload, mode, summary)
+                issues = validate_payload(payload, mode, summary, style)
             else:
                 payload = state["payload"]
                 issues = state.get("issues", [])
@@ -248,7 +248,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
                 except LLMError as e:
                     logger.warning("rewrite failed: %s", e)
 
-            score, details = evaluate_quality(payload, mode, summary)
+            score, details = evaluate_quality(payload, mode, summary, style)
             _log(request_id, "completed", path="fast", elapsed=round(time.time() - t0, 2), llm_calls=llm_calls)
             yield emit("final", "创作完成", _build_final(
                 request_id, mode, path, style, raw_text, summary, payload, score, details,
@@ -296,7 +296,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
             if obj is None:
                 return None
             payload = normalize_payload(obj, mode, style, summary, raw_text)
-            issues = validate_payload(payload, mode, summary)
+            issues = validate_payload(payload, mode, summary, style)
             if issues:
                 try:
                     rewritten = await _rewrite_once(
@@ -306,7 +306,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
                         payload = rewritten
                 except LLMError:
                     pass
-            score, details = evaluate_quality(payload, mode, summary)
+            score, details = evaluate_quality(payload, mode, summary, style)
             return {"payload": payload, "quality": score, "details": details}
 
         tasks = [asyncio.create_task(run_candidate(i)) for i in range(num_candidates)]
@@ -359,7 +359,7 @@ async def stream_generate_async(req) -> AsyncIterator[Dict[str, Any]]:
                 yield emit("rank", "评审失败，使用规则分最高候选", None)
 
         payload = best_entry["payload"]
-        score, details = evaluate_quality(payload, mode, summary)
+        score, details = evaluate_quality(payload, mode, summary, style)
         _log(request_id, "completed", path="advanced", elapsed=round(time.time() - t0, 2))
         final_data = _build_final(
             request_id, mode, path, style, raw_text, summary, payload, score, details,
@@ -415,7 +415,7 @@ async def _rewrite_once(
     if obj is None:
         return None
     new_payload = normalize_payload(obj, mode, style, summary, raw_text)
-    new_issues = validate_payload(new_payload, mode, summary)
+    new_issues = validate_payload(new_payload, mode, summary, style)
     if len(new_issues) <= len(issues):
         return new_payload
     return None
@@ -452,6 +452,7 @@ def _build_final(
         "lyric_marked": marked,
         "lrc": to_lrc(payload, payload.get("bpm")),
         "sections": payload.get("sections", []),
+        "story": payload.get("story", {}),
         "hook": hook,
         # 兼容旧前端/旧字段
         "optimized_text": plain,

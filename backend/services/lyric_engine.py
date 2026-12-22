@@ -78,6 +78,33 @@ BANNED_CLICHES = [
 DEFAULT_STRUCTURE = ["intro", "verse", "pre_hook", "chorus", "verse", "chorus", "outro"]
 POEM_STRUCTURE = ["verse", "verse", "chorus", "verse", "outro"]
 
+# 每个风格的押韵模式：even(偶数行) / all(句句押) / aabb / abab / free
+RHYME_MODES: Dict[str, str] = {
+    "douyin_sad": "even",
+    "rap": "all",
+    "emo_pop": "even",
+    "pop": "even",
+    "heartbreak": "even",
+    "folk": "even",
+    "jay_chou": "even",
+    "classical": "aabb",
+}
+
+RHYME_MODE_LABELS: Dict[str, str] = {
+    "even": "偶数行押韵",
+    "all": "句句押韵（并尽量双押）",
+    "aabb": "相邻两行互押（AABB）",
+    "abab": "隔行交叉押韵（ABAB）",
+    "free": "自由押韵",
+}
+
+
+def resolve_rhyme_mode(style: Optional[str], mode: str = "lyrics") -> str:
+    """根据风格 + 模式决定押韵方式。"""
+    if mode == "poem":
+        return "free"
+    return RHYME_MODES.get(style or "", "even")
+
 # ==================== Few-shot ====================
 
 FEWSHOT_LYRIC = """【聊天素材】
@@ -128,6 +155,108 @@ FEWSHOT_POEM = """【聊天素材】
 }
 """
 
+FEWSHOT_RAP = """【聊天素材】
+【聊天素材】共 10 条消息，说话人：阿哲 / 小凯
+高频词：出租屋、泡面、合同、加班、房租
+最后一条消息：「这个月又交不起房租了」
+值得写进歌词的原话/金句：
+  - 「别总想着钱，先想想怎么活」
+  - 「这个月又交不起房租了」
+
+【输出】
+{
+  "title": "出租屋的月亮",
+  "style": "rap",
+  "bpm": 138,
+  "emotion": "hope",
+  "story": {"relationship": "朋友", "turning_point": "签了合同才发现被坑", "ending": "咬牙熬过今晚"},
+  "sections": [
+    {"type": "verse", "lines": ["出租屋的灯 亮到凌晨三点半", "泡面泡软 我的脾气和晚饭", "合同签完 才发现是坑我半年", "他们说熬过今晚 明天就会变"]},
+    {"type": "pre_hook", "lines": ["可明天 从来不会自己来"]},
+    {"type": "chorus", "lines": ["出租屋的月亮 照着我这摊", "口袋比脸干净 心气却没断", "别人怎么看我 我懒得去管", "熬过今晚 明天就得算"]},
+    {"type": "verse", "lines": ["老板说年轻人 别总想着钱", "我笑着点头 把委屈咽进泡面", "房租催了三遍 我把头抬起来", "这不叫认命 这叫先活着再翻盘"]},
+    {"type": "chorus", "lines": ["出租屋的月亮 照着我这摊", "口袋比脸干净 心气却没断", "别人怎么看我 我懒得去管", "熬过今晚 明天就得算"]},
+    {"type": "outro", "lines": ["灯关了 月亮还亮着", "明天 我自己来"]}
+  ]
+}
+"""
+
+FEWSHOT_FOLK = """【聊天素材】
+【聊天素材】共 9 条消息，说话人：阿远 / 母亲
+高频词：老屋、车站、行李箱、毛衣、电话
+最后一条消息：「回去吧，车上别睡过头」
+值得写进歌词的原话/金句：
+  - 「毛衣带上，北方冷」
+  - 「回去吧，车上别睡过头」
+
+【输出】
+{
+  "title": "行李箱里的毛衣",
+  "style": "folk",
+  "bpm": 84,
+  "emotion": "warmth",
+  "story": {"relationship": "家人", "turning_point": "车站告别", "ending": "回程路上的牵挂"},
+  "sections": [
+    {"type": "intro", "lines": ["老屋的灯 还亮在村口", "车站的风 吹乱了衣袖"]},
+    {"type": "verse", "lines": ["你往行李箱 塞了一件毛衣", "说北方冷 别冻着自己", "我嫌它太厚 你却没再提", "转身的时候 你偷偷擦了眼睛"]},
+    {"type": "pre_hook", "lines": ["车开的时候 你还在挥手"]},
+    {"type": "chorus", "lines": ["行李箱里的毛衣 还带着你的气息", "电话那头的你 总说家里都好别惦记", "我把想说的话 全写进这条短信里", "等我回来的时候 换我陪你"]},
+    {"type": "verse", "lines": ["异乡的夜里 我第一次想家", "拨通电话 却只说一句还好啊", "你说天冷记得加衣 别太晚回家", "我嗯了一声 眼泪却掉在电话卡"]},
+    {"type": "chorus", "lines": ["行李箱里的毛衣 还带着你的气息", "电话那头的你 总说家里都好别惦记", "我把想说的话 全写进这条短信里", "等我回来的时候 换我陪你"]},
+    {"type": "outro", "lines": ["车窗外 田埂向后退去", "我知道 有一盏灯一直为我亮着"]}
+  ]
+}
+"""
+
+FEWSHOT_POP = """【聊天素材】
+【聊天素材】共 8 条消息，说话人：小林 / 阿夏
+高频词：操场、篮球、晚风、奶茶、图书馆
+最后一条消息：「明天还来操场吗」
+值得写进歌词的原话/金句：
+  - 「你打球的时候 我在看台数晚风」
+  - 「明天还来操场吗」
+
+【输出】
+{
+  "title": "操场的晚风",
+  "style": "pop",
+  "bpm": 100,
+  "emotion": "joy",
+  "story": {"relationship": "恋人", "turning_point": "看台上的等待", "ending": "关于明天的约定"},
+  "sections": [
+    {"type": "intro", "lines": ["傍晚的操场 灯刚刚亮起", "你抱着篮球 站在风里"]},
+    {"type": "verse", "lines": ["你说图书馆 太安静了没意思", "我却在那里 偷偷写你的名字", "奶茶三分糖 你喜欢的口味", "我记得比自己的生日 还要清楚"]},
+    {"type": "pre_hook", "lines": ["铃声响起 心跳也快了一拍"]},
+    {"type": "chorus", "lines": ["操场的晚风 吹动你的衣角", "我在看台上 把心事数了又数", "明天还来吗 这句话我在心里练习", "只想听你说 一句好啊"]},
+    {"type": "verse", "lines": ["球场的灯 照着你跑过来的影子", "你说今天的球 进得特别容易", "我把嘴角的笑意 藏进晚风里", "这条路 能不能走得慢一点"]},
+    {"type": "chorus", "lines": ["操场的晚风 吹动你的衣角", "我在看台上 把心事数了又数", "明天还来吗 这句话我在心里练习", "只想听你说 一句好啊"]},
+    {"type": "outro", "lines": ["晚风还在吹 操场一直亮着灯"]}
+  ]
+}
+"""
+
+FEWSHOT_BY_STYLE: Dict[str, str] = {
+    "douyin_sad": FEWSHOT_LYRIC,
+    "heartbreak": FEWSHOT_LYRIC,
+    "emo_pop": FEWSHOT_LYRIC,
+    "jay_chou": FEWSHOT_LYRIC,
+    "rap": FEWSHOT_RAP,
+    "folk": FEWSHOT_FOLK,
+    "pop": FEWSHOT_POP,
+    "modern": FEWSHOT_POEM,
+    "classical": FEWSHOT_POEM,
+    "imagist": FEWSHOT_POEM,
+    "diary": FEWSHOT_POEM,
+}
+
+
+def select_fewshot(style: Optional[str], mode: str) -> str:
+    """按风格选择 few-shot；歌词默认用抖音伤感示例，诗歌默认用现代诗示例。"""
+    if style and style in FEWSHOT_BY_STYLE:
+        return FEWSHOT_BY_STYLE[style]
+    return FEWSHOT_POEM if mode == "poem" else FEWSHOT_LYRIC
+
+
 # ==================== Prompt 构建 ====================
 
 
@@ -151,6 +280,17 @@ def _expression_rule(expression: Optional[str]) -> str:
         "metaphor": "用具体意象承载情绪，少用形容词",
         "self_mock": "可以自嘲、带一点反差和黑色幽默",
     }.get(expression or "direct", "直给、口语化、不绕弯")
+
+
+def _rhyme_rule(style: Optional[str], mode: str) -> str:
+    mode_name = resolve_rhyme_mode(style, mode)
+    return {
+        "even": "每个段落内偶数行尾字押韵（韵母相同或相近），副歌必须押韵",
+        "all": "每一行尾字都要押韵；说唱段落尽量双押（最后两个字韵母相同或相近）",
+        "aabb": "相邻两行为一组互相押韵（AABB），每组两行尾字韵母相同或相近",
+        "abab": "隔行交叉押韵（ABAB）：第 1、3 行互押，第 2、4 行互押",
+        "free": "不强制押韵，但同一段内节奏要统一",
+    }.get(mode_name, "偶数行尾字押韵")
 
 
 def _banned_cliche_text() -> str:
@@ -190,18 +330,19 @@ def build_lyric_messages(
         if not is_poem
         else "核心段落（chorus）可重复一次，但诗句不必押韵"
     )
-    rhyme_rule = (
-        "每个段落内偶数行尾字押韵（韵母相同或相近），副歌必须押韵"
-        if not is_poem
-        else "不强制押韵，但同一段内节奏要统一"
-    )
+    rhyme_mode = resolve_rhyme_mode(style, mode)
+    rhyme_rule = _rhyme_rule(style, mode)
+    relation_rule = ""
+    if summary is not None:
+        rel = getattr(summary, "relationship", "") or "未明确"
+        relation_rule = f"\n关系：对话双方是「{rel}」，称呼、语气和场景要符合这段关系。"
     lyric_rules = f"""
 硬性要求：
 1. 必须从「聊天素材」里取至少 3 个具体细节（人名/时间/物件/原话），不允许整首空泛抒情。
-2. 歌词中至少直接化用 1 句素材里的原话或最后一条消息。
+2. 歌词中至少直接化用 1 句素材里的原话或最后一条消息。{relation_rule}
 3. 结构：{structure_desc}，用 sections 数组表示；没有歌词的行不要编造多余段落。
 4. {hook_rule}。
-5. {rhyme_rule}。
+5. 押韵方式：{RHYME_MODE_LABELS.get(rhyme_mode, rhyme_rule)}。{rhyme_rule}
 6. 句式：{_density_rule(lyric_density)}；表达：{_expression_rule(expression)}。
 7. 风格：{style_name}（{guide}）。
 8. 禁止以下老套句子：{_banned_cliche_text()}。
@@ -216,12 +357,13 @@ def build_lyric_messages(
         seed_rule = f"可优先使用的意象/关键词（但不要求全部出现）：{'、'.join(seed_words[:12])}\n"
     extra = f"\n额外要求：{extra_instruction}\n" if extra_instruction else ""
 
-    fewshot = FEWSHOT_POEM if is_poem else FEWSHOT_LYRIC
+    fewshot = select_fewshot(style, mode)
     schema = """{
   "title": "歌名（4-10字，有画面感）",
   "style": "风格key",
   "bpm": 90,
   "emotion": "joy|warmth|sadness|anger|nostalgia|loneliness|hope|regret 之一",
+  "story": {"relationship": "恋人|朋友|家人|其他", "turning_point": "一处转折（10字内）", "ending": "结尾情绪落点（10字内）"},
   "sections": [
     {"type": "intro|verse|pre_hook|chorus|bridge|outro", "lines": ["歌词行", "..."]}
   ]
@@ -265,7 +407,8 @@ def build_rewrite_prompt(
 【必须遵守】
 - 风格：{style_label(style, mode)}；句式：{_density_rule(lyric_density)}；表达：{_expression_rule(expression)}
 - 结构：{DEFAULT_STRUCTURE if mode != 'poem' else POEM_STRUCTURE}，副歌（chorus）至少出现 2 次且文字完全一致
-- 每行 5-9 字；偶数行尽量押韵；至少化用素材中 1 句原话
+- 押韵：{_rhyme_rule(style, mode)}
+- 至少化用素材中 1 句原话
 - 禁止：{_banned_cliche_text()}
 
 【聊天素材摘要】
@@ -363,11 +506,19 @@ def normalize_payload(
             sections = [{"type": "verse", "lines": flat[:8]}]
 
     emotion = str(payload.get("emotion") or (summary.emotion if summary else "nostalgic")).strip().lower()
+    story_raw = payload.get("story")
+    story: Dict[str, str] = {}
+    if isinstance(story_raw, dict):
+        for key in ("relationship", "turning_point", "ending"):
+            val = story_raw.get(key)
+            if isinstance(val, str) and val.strip():
+                story[key] = val.strip()[:30]
     return {
         "title": title[:20],
         "style": style or str(payload.get("style") or ("modern" if mode == "poem" else "douyin_sad")),
         "bpm": bpm,
         "emotion": emotion,
+        "story": story,
         "sections": sections,
     }
 
@@ -447,18 +598,79 @@ def _rhyme_of(char: str) -> str:
         return ""
 
 
-def check_rhyme(lines: List[str]) -> Tuple[bool, float]:
-    """检查偶数行是否押韵。返回 (是否合格, 押韵率)。"""
-    even_lines = [x for i, x in enumerate(lines) if i % 2 == 1]
-    if len(even_lines) < 2:
+def _rhyme_tail(text: str, n: int = 1) -> List[str]:
+    """取一行最后 n 个汉字的韵母组（用于双押检查）。"""
+    clean = re.sub(r"[^一-鿿]", "", text or "")
+    chars = list(clean[-n:])
+    while len(chars) < n:
+        chars.insert(0, "")
+    return [_normalize_rhyme(_rhyme_of(c)) for c in chars]
+
+
+def check_rhyme(lines: List[str], mode: str = "even") -> Tuple[bool, float]:
+    """
+    按指定模式检查押韵（返回 是否合格, 押韵率）：
+    - even：偶数行互押
+    - all ：所有行互押（任意两行碰韵，取最多数组）
+    - aabb：1-2 押、3-4 押 …
+    - abab：1-3 押、2-4 押 …
+    - free：直接通过
+    """
+    if mode == "free" or len(lines) < 2:
         return True, 1.0
-    groups = [_normalize_rhyme(_rhyme_of(_line_final(x))) for x in even_lines]
-    groups = [g for g in groups if g]
-    if len(groups) < 2:
-        return True, 1.0
-    main = Counter(groups).most_common(1)[0][0]
-    rate = sum(1 for g in groups if g == main) / len(groups)
-    return rate >= 0.75, rate
+
+    if mode == "even":
+        groups = [_normalize_rhyme(_rhyme_of(_line_final(x))) for x in lines[1::2]]
+        groups = [g for g in groups if g]
+        if len(groups) < 2:
+            return True, 1.0
+        main = Counter(groups).most_common(1)[0][0]
+        rate = sum(1 for g in groups if g == main) / len(groups)
+        return rate >= 0.75, rate
+
+    if mode == "all":
+        groups = [_normalize_rhyme(_rhyme_of(_line_final(x))) for x in lines]
+        groups = [g for g in groups if g]
+        if len(groups) < 2:
+            return True, 1.0
+        main = Counter(groups).most_common(1)[0][0]
+        rate = sum(1 for g in groups if g == main) / len(groups)
+        return rate >= 0.7, rate
+
+    if mode in ("aabb", "abab"):
+        pairs = []
+        if mode == "aabb":
+            pairs = [(lines[i], lines[i + 1]) for i in range(0, len(lines) - 1, 2)]
+        else:
+            pairs = [(lines[i], lines[i + 2]) for i in range(0, len(lines) - 2, 2)]
+        if not pairs:
+            return True, 1.0
+        ok_pairs = 0
+        for a, b in pairs:
+            ra = _normalize_rhyme(_rhyme_of(_line_final(a)))
+            rb = _normalize_rhyme(_rhyme_of(_line_final(b)))
+            if ra and rb and ra == rb:
+                ok_pairs += 1
+        rate = ok_pairs / len(pairs)
+        return rate >= 0.75, rate
+
+    return True, 1.0
+
+
+def double_rhyme_rate(lines: List[str]) -> float:
+    """双押率：相邻行最后两个字的韵母组都相同或相近的比例。"""
+    if len(lines) < 2:
+        return 0.0
+    hits = 0
+    total = 0
+    for a, b in zip(lines, lines[1:]):
+        ta, tb = _rhyme_tail(a, 2), _rhyme_tail(b, 2)
+        if not all(ta) or not all(tb):
+            continue
+        total += 1
+        if ta == tb:
+            hits += 1
+    return hits / total if total else 0.0
 
 
 def _normalize_rhyme(r: str) -> str:
@@ -500,6 +712,7 @@ def validate_payload(
     payload: Dict[str, Any],
     mode: str,
     summary: Optional[ChatSummary],
+    style: Optional[str] = None,
 ) -> List[str]:
     """返回问题列表，空列表表示通过。"""
     issues: List[str] = []
@@ -515,6 +728,7 @@ def validate_payload(
     if bad_len:
         issues.append(f"有 {len(bad_len)} 行字数不在 4-20 字范围内，例如「{bad_len[0][:24]}」")
 
+    rhyme_mode = resolve_rhyme_mode(style, mode)
     if mode != "poem":
         choruses = [s.get("lines", []) for s in sections if s.get("type") in ("chorus", "hook")]
         if len(choruses) < 2:
@@ -526,10 +740,10 @@ def validate_payload(
         for sec_index, s in enumerate(sections):
             if s.get("type") in ("chorus", "hook") or len(s.get("lines", [])) < 2:
                 continue
-            ok, rate = check_rhyme(s.get("lines", []))
+            ok, rate = check_rhyme(s.get("lines", []), rhyme_mode)
             if not ok:
                 issues.append(
-                    f"第 {sec_index + 1} 段（{s.get('type')}）押韵率偏低（{rate:.0%}），请让偶数行尾字押韵"
+                    f"第 {sec_index + 1} 段（{s.get('type')}）押韵率偏低（{rate:.0%}），请按「{RHYME_MODE_LABELS.get(rhyme_mode, rhyme_mode)}」修改"
                 )
                 break
 
@@ -629,7 +843,7 @@ async def generate_lyrics(
         payload = _fallback_payload(raw, text, mode, style, summary)
     else:
         payload = normalize_payload(obj, mode, style, summary, text)
-        issues = validate_payload(payload, mode, summary)
+        issues = validate_payload(payload, mode, summary, style)
         issues_history.append(issues)
 
     attempted_rewrite = False
@@ -648,7 +862,7 @@ async def generate_lyrics(
             issues_history.append(["重写输出不是合法 JSON"])
             continue
         new_payload = normalize_payload(obj, mode, style, summary, text)
-        new_issues = validate_payload(new_payload, mode, summary)
+        new_issues = validate_payload(new_payload, mode, summary, style)
         issues_history.append(new_issues)
         # 只有比原来更好才采用重写结果（问题数更少）
         if len(new_issues) <= len(issues):
@@ -805,7 +1019,10 @@ def _detail_hits(plain: str, summary: Optional[ChatSummary]) -> int:
 
 
 def evaluate_quality(
-    payload: Dict[str, Any], mode: str, summary: Optional[ChatSummary]
+    payload: Dict[str, Any],
+    mode: str,
+    summary: Optional[ChatSummary],
+    style: Optional[str] = None,
 ) -> Tuple[float, Dict[str, float]]:
     """
     用可解释的规则给出 0-1 质量分（只用于展示/对比，不假装是审美判断）：
@@ -839,14 +1056,23 @@ def evaluate_quality(
     else:
         details["line_length"] = 0.0
 
-    # rhyme average across non-chorus/chorus sections
+    # rhyme average across sections (respects style rhyme mode)
+    rhyme_mode = resolve_rhyme_mode(style, mode)
     rates: List[float] = []
     for s in sections:
         lines = s.get("lines", [])
         if len(lines) >= 2:
-            _, rate = check_rhyme(lines)
+            _, rate = check_rhyme(lines, rhyme_mode)
             rates.append(rate)
     details["rhyme"] = round(sum(rates) / len(rates), 2) if rates else (1.0 if mode == "poem" else 0.0)
+
+    # double rhyme (双押) for rap
+    non_chorus_lines: List[str] = []
+    for s in sections:
+        if s.get("type") not in ("chorus", "hook"):
+            non_chorus_lines.extend(s.get("lines", []))
+    if mode != "poem" and rhyme_mode == "all":
+        details["double_rhyme"] = round(double_rhyme_rate(non_chorus_lines), 2)
 
     # detail
     plain = to_plain_text(payload)
@@ -879,6 +1105,9 @@ def evaluate_quality(
         "hook": 0.15,
         "freshness": 0.10,
     }
+    if "double_rhyme" in details:
+        weights = {**weights, "double_rhyme": 0.10}
+        weights["rhyme"] = 0.10
     total = sum(details[k] * w for k, w in weights.items())
     details["total"] = round(min(1.0, total), 2)
     return details["total"], details
