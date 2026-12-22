@@ -52,4 +52,6 @@ Thumbs.db
 
 # Demo audio (small, intentional)
 !examples/demo_output/example_song.mp3
-
+.coverage
+coverage.xml
+htmlcov/

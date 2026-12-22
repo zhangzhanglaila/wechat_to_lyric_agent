@@ -25,3 +25,4 @@ pydub>=0.25.1     # 可选：读取 mp3 等格式
 # 测试
 pytest>=7.0.0
 pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
