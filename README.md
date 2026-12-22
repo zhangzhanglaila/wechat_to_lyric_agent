@@ -186,7 +186,11 @@ backend/
   api/sing.py              # 唱歌与音频下载接口
   schemas/                 # 请求 / 响应模型
   services/
-    chat_parser.py         # 聊天解析 + 素材提取（WeFlow / ChatLab 兼容）
+    chat_parser.py         # 兼容入口（re-export chat_* 模块）
+    chat_models.py         # ChatMessage / ChatSummary
+    chat_parse.py          # 纯文本 / 微信导出 / JSON / WeFlow / ChatLab 解析
+    chat_emotion.py        # 加权情绪识别与关系推测
+    chat_summary.py        # 关键词 / 金句 / 时间跨度 / 故事线索
     lyric_styles.py        # 风格 / 押韵模式 / few-shot 示例
     lyric_utils.py         # JSON 提取、规范化、纯文本 / LRC / Hook
     lyric_validation.py    # 押韵、结构、套话、素材覆盖校验
@@ -200,8 +204,13 @@ backend/
     demo_data.py           # Demo 模式样例
 
 agent_os/
-  melody_generator.py      # 确定性动机旋律生成
-  audio_engine.py          # 多轨编曲 / 共振峰歌声合成 / 混音母带
+  melody_generator.py      # 确定性动机旋律生成（依字行腔）
+  audio_engine.py          # 兼容入口（re-export 下列模块）
+  audio_core.py            # 采样率 / 路径配置 / WAV IO / 声像与重采样
+  audio_midi.py            # 多轨 MIDI 编曲与渲染（FluidSynth / pretty_midi / numpy）
+  audio_vocal.py           # 共振峰歌声合成与 edge-tts 朗读
+  audio_mixer.py           # 混音 / 母带 / ffmpeg MP3 导出
+  audio_resources.py       # soundfont 下载校验 / 临时文件清理 / 输出目录回收
   legacy/                  # 旧版实验性引擎（仅 CLI 使用）
 
 frontend/                  # Vue 3 + Vite + Tailwind UI
@@ -216,7 +225,7 @@ examples/
 
 ```bash
 python -m pytest tests -q --cov --cov-report=term   # 约 90 项用例，核心代码覆盖率 ~81%
-python -m ruff check backend agent_os/melody_generator.py agent_os/audio_engine.py tests
+python -m ruff check backend agent_os tests --exclude agent_os/legacy
 ```
 
 CI 同时跑后端 lint + 覆盖率门禁（≥75%）与前端 `npm run build`。

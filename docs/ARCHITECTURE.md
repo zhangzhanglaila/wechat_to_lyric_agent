@@ -27,7 +27,12 @@ FastAPI (backend/main.py)  ── request_logging_middleware：X-Request-ID + JS
    │     └── services/singer.py
    │           ├── services/music_providers.py  http 外部网关（失败自动回退）
    │           ├── agent_os/melody_generator.py 确定性动机旋律（含依字行腔）
-   │           └── agent_os/audio_engine.py     MIDI 编曲 / 共振峰歌声 / 立体声混音 / MP3
+   │           └── agent_os/audio_engine.py     兼容入口，re-export：
+   │                 ├── audio_core.py          采样率 / 路径 / WAV IO / 声像
+   │                 ├── audio_midi.py          多轨 MIDI 编曲与渲染
+   │                 ├── audio_vocal.py         共振峰歌声 / edge-tts 朗读
+   │                 ├── audio_mixer.py         立体声混音 / 母带 / MP3
+   │                 └── audio_resources.py     soundfont / 清理 / 回收
    └── api/chat/parse
 ```
 
@@ -86,4 +91,5 @@ parse → melody(确定性旋律，含段落起拍 + 四声走向)
 - **为什么输入不直接丢给 LLM**：聊天记录先做素材抽取，prompt 中明确要求引用具体人名/高频词/原话/最后一条，避免模型退回“雨夜烟头站台”套路。
 - **为什么把 lyric_engine 拆成五个模块**：风格/示例、工具、校验、评分、流程的变更频率和依赖方向不同；拆开后校验与评分不再反向依赖主流程，单测可以只导入需要的层。
 - **为什么外部音乐服务是“可插拔 + 自动回退”**：本地引擎保证离线可用和可测试，外部网关让有 Suno/MiniMax 等服务的用户一键提升音质；网关失败不影响主流程。
+- **为什么 chat_parser 和 audio_engine 都保留旧文件作为 re-export 入口**：拆分后调用方和测试的 import 路径零改动，降低合并冲突；新代码可以直接从子模块导入，依赖方向更清晰。
 - **为什么局部改写放在独立接口**：整首重写会丢掉满意的段落，只改一段成本低、可控；副歌是重复结构，改写时自动同步所有副歌。

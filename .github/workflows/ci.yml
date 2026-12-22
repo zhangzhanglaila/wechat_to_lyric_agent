@@ -20,7 +20,7 @@ jobs:
           pip install -r requirements.txt
           pip install ruff
       - name: Lint
-        run: ruff check backend agent_os/melody_generator.py agent_os/audio_engine.py tests --exclude agent_os/legacy
+        run: ruff check backend agent_os tests --exclude agent_os/legacy
       - name: Tests (with coverage)
         run: python -m pytest tests -q --cov --cov-report=term --cov-report=xml --cov-fail-under=75
         env:
