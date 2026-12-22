@@ -197,6 +197,7 @@
         <ChatSummaryCard v-if="chatSummary" :summary="chatSummary" />
 
         <LivePipeline v-if="loading || pipelineSteps.length > 0" :steps="pipelineSteps" title="Lyric Pipeline" />
+        <div v-if="generateRetryNotice" class="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{{ generateRetryNotice }}</div>
 
         <div v-if="errorMessage" class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
           <div class="font-semibold mb-1">生成失败</div>
@@ -233,6 +234,7 @@
         />
 
         <LivePipeline v-if="singing || singPipelineSteps.length > 0" :steps="singPipelineSteps" title="Sing Pipeline" />
+        <div v-if="singRetryNotice" class="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{{ singRetryNotice }}</div>
 
         <div v-if="audioUrl" class="card p-5">
           <div class="flex items-center gap-2 mb-3">
@@ -288,6 +290,7 @@ import ResultComparison from './components/ResultComparison.vue'
 import ChatSummaryCard from './components/ChatSummaryCard.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import ShareCard from './components/ShareCard.vue'
+import { postSSE } from './sse.js'
 
 const EXAMPLE_CHAT = `小明：亲爱的，新年快乐！
 小红：新年快乐呀～今年是我们在一起的第三年了
@@ -317,6 +320,7 @@ const result = ref(null)
 const streamingText = ref('')
 const errorMessage = ref('')
 const requestId = ref('')
+const generateRetryNotice = ref('')
 const elapsedSeconds = ref(0)
 const chatSummary = ref(null)
 let elapsedTimer = null
@@ -332,6 +336,7 @@ const audioUrl = ref('')
 const singFilename = ref('')
 const singMeta = ref('')
 const singErrorMessage = ref('')
+const singRetryNotice = ref('')
 let singController = null
 
 // section rewrite state
@@ -500,6 +505,7 @@ async function generate() {
   errorMessage.value = ''
   errorCode.value = ''
   requestId.value = ''
+  generateRetryNotice.value = ''
   chatSummary.value = null
   elapsedSeconds.value = 0
   const startedAt = performance.now()
@@ -521,37 +527,18 @@ async function generate() {
   }
 
   try {
-    const resp = await fetch('/api/generate/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    await postSSE('/api/generate/stream', payload, {
       signal: generateController.signal,
-    })
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`)
-    }
-
-    const reader = resp.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue
-        let evt
-        try { evt = JSON.parse(line.slice(6)) } catch { continue }
-
+      onRetry: (attempt, max) => {
+        generateRetryNotice.value = `连接中断，正在第 ${attempt}/${max} 次重连…`
+      },
+      onEvent: (evt) => {
         if (evt.data?.request_id) requestId.value = evt.data.request_id
         if (evt.step === 'token') {
           streamingText.value = evt.data?.partial_text || streamingText.value
-          continue
+          return false
         }
+        generateRetryNotice.value = ''
         pipelineSteps.value.push(evt)
 
         if (evt.step === 'parse' && evt.data?.kind === 'chat' && evt.data.summary) {
@@ -561,16 +548,16 @@ async function generate() {
           errorMessage.value = evt.msg || '生成失败'
           errorCode.value = evt.data?.code || ''
           loading.value = false
-          try { await reader.cancel() } catch {}
-          return
+          return true
         }
         if (evt.step === 'final') {
           result.value = evt.data
           streamingText.value = evt.data?.optimized_text || streamingText.value
           saveHistory(evt.data)
         }
-      }
-    }
+        return false
+      },
+    })
   } catch (err) {
     if (err.name === 'AbortError') {
       errorMessage.value = '已取消生成'
@@ -657,6 +644,7 @@ async function sing() {
   singMeta.value = ''
   singErrorMessage.value = ''
   singErrorCode.value = ''
+  singRetryNotice.value = ''
   singController = new AbortController()
 
   const payload = {
@@ -669,40 +657,20 @@ async function sing() {
   }
 
   try {
-    const resp = await fetch('/api/sing/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    await postSSE('/api/sing/stream', payload, {
       signal: singController.signal,
-    })
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`)
-    }
-
-    const reader = resp.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue
-        let evt
-        try { evt = JSON.parse(line.slice(6)) } catch { continue }
-
+      onRetry: (attempt, max) => {
+        singRetryNotice.value = `连接中断，正在第 ${attempt}/${max} 次重连…`
+      },
+      onEvent: (evt) => {
+        singRetryNotice.value = ''
         singPipelineSteps.value.push(evt)
 
         if (evt.step === 'error') {
           singErrorMessage.value = evt.msg || '演唱失败'
           singErrorCode.value = evt.data?.code || ''
           singing.value = false
-          try { await reader.cancel() } catch {}
-          return
+          return true
         }
         if (evt.step === 'final' && evt.data) {
           audioUrl.value = evt.data.audio_url || ''
@@ -712,10 +680,12 @@ async function sing() {
           if (evt.data.bpm) bits.push(`BPM ${evt.data.bpm}`)
           if (evt.data.melody_key) bits.push(`调性 ${evt.data.melody_key}`)
           if (evt.data.vocal_mode) bits.push(`人声 ${evt.data.vocal_mode}`)
+          if (evt.data.provider && evt.data.provider !== 'local') bits.push(`服务 ${evt.data.provider}`)
           singMeta.value = bits.join(' · ')
         }
-      }
-    }
+        return false
+      },
+    })
   } catch (err) {
     if (err.name === 'AbortError') {
       singErrorMessage.value = '已取消唱歌'
