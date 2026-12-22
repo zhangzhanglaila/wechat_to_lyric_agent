@@ -203,7 +203,13 @@
           <p class="min-h-32 text-sm leading-7 whitespace-pre-wrap">{{ streamingText || '正在等待模型输出...' }}</p>
         </div>
 
-        <ResultComparison v-if="result && !loading" :result="result" />
+        <ResultComparison
+          v-if="result && !loading"
+          :result="result"
+          :rewriting-index="rewritingIndex"
+          :rewrite-error="rewriteError"
+          @rewrite="onRewriteSection"
+        />
 
         <LivePipeline v-if="singing || singPipelineSteps.length > 0" :steps="singPipelineSteps" title="Sing Pipeline" />
 
@@ -303,6 +309,10 @@ const singFilename = ref('')
 const singMeta = ref('')
 const singErrorMessage = ref('')
 let singController = null
+
+// section rewrite state
+const rewritingIndex = ref(null)
+const rewriteError = ref('')
 
 const lyricForSing = computed(() => {
   if (result.value?.lyric_marked) return result.value.lyric_marked
@@ -450,6 +460,62 @@ async function generate() {
 
 function cancelSing() {
   try { singController?.abort() } catch {}
+}
+
+async function onRewriteSection({ index, preset, instruction }) {
+  if (!result.value || rewritingIndex.value !== null) return
+  rewritingIndex.value = index
+  rewriteError.value = ''
+  const lyric = {
+    title: result.value.title || '',
+    style: result.value.style_key || style.value,
+    bpm: result.value.bpm || 0,
+    emotion: result.value.emotion || '',
+    story: result.value.story || {},
+    sections: result.value.sections || [],
+    mode: result.value.mode || mode.value,
+  }
+  try {
+    const resp = await fetch('/api/generate/rewrite-section', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lyric,
+        section_index: index,
+        preset,
+        instruction: instruction || '',
+        style: result.value.style_key || style.value,
+        mode: result.value.mode || mode.value,
+        chat_summary: chatSummary.value || result.value.chat_summary || null,
+      }),
+    })
+    const data = await resp.json().catch(() => ({}))
+    if (!resp.ok) {
+      throw new Error(data.detail || `HTTP ${resp.status}`)
+    }
+    // 用改写后的结构化结果更新当前结果，保留其它展示字段
+    result.value = {
+      ...result.value,
+      ...data,
+      path: result.value.path,
+      explanation: result.value.explanation,
+      candidates: result.value.candidates,
+      chat_summary: result.value.chat_summary,
+      observability: result.value.observability,
+      style: result.value.style || data.style,
+      style_key: result.value.style_key || data.style_key,
+    }
+    streamingText.value = data.optimized_text || streamingText.value
+    // 歌词已变化：若已有旧音频，给出提示（音频保留，用户可重新生成）
+    if (audioUrl.value) {
+      singMeta.value = (singMeta.value ? singMeta.value + ' · ' : '') + '歌词已改写，可重新生成歌曲'
+    }
+  } catch (err) {
+    console.error('Rewrite section failed:', err)
+    rewriteError.value = err.message || '改写失败'
+  } finally {
+    rewritingIndex.value = null
+  }
 }
 
 async function sing() {
