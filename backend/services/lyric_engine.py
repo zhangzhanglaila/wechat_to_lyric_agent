@@ -740,20 +740,19 @@ def build_judge_prompt(
     blocks = []
     for i, c in enumerate(candidates):
         blocks.append(f"候选{i + 1}：\n{to_plain_text(c)}")
-    user = f"""请从以下候选{'诗歌' if mode == 'poem' else '歌词'}中选出最适合的一首，按四个维度各打 0-10 分：
-- hook：核心句是否抓耳、可复述
-- imagery：是否有具体画面（而不是空泛抒情）
-- fit：是否贴合聊天素材（具体细节、情绪）
-- craft：押韵、节奏、避免套话
-
-【风格】{style_label(style, mode)}
-【聊天素材】
-{material}
-
-{chr(10).join(blocks)}
-
-输出 JSON：{{"scores": [{"index": 1, "hook": 0, "imagery": 0, "fit": 0, "craft": 0, "total": 0}, ...], "best": 1, "reason": "一句话"}}
-"""
+    kind = "诗歌" if mode == "poem" else "歌词"
+    schema = '{"scores": [{"index": 1, "hook": 0, "imagery": 0, "fit": 0, "craft": 0, "total": 0}], "best": 1, "reason": "一句话"}'
+    user = (
+        f"请从以下候选{kind}中选出最适合的一首，按四个维度各打 0-10 分：\n"
+        "- hook：核心句是否抓耳、可复述\n"
+        "- imagery：是否有具体画面（而不是空泛抒情）\n"
+        "- fit：是否贴合聊天素材（具体细节、情绪）\n"
+        "- craft：押韵、节奏、避免套话\n\n"
+        f"【风格】{style_label(style, mode)}\n"
+        f"【聊天素材】\n{material}\n\n"
+        + "\n\n".join(blocks)
+        + f"\n\n输出 JSON：{schema}\n"
+    )
     return JUDGE_SYSTEM, user
 
 
