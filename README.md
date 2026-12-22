@@ -62,27 +62,38 @@
 - 支持三种输入：纯文本 `昵称：内容`、微信导出样式（`昵称 2024-01-01 12:00:00` + 换行内容）、JSON
 - 兼容 **WeFlow HTTP API** 消息格式（`senderUsername/accountName/groupNickname/isSend/createTime`，显示名回退链与 WeFlow 一致）
 - 兼容 **ChatLab** 导出格式（`members[] + messages[]`）
-- 抽取并展示：说话人占比、高频词（jieba 词性过滤）、原话金句、最后一条消息、时间跨度、情绪倾向
+- 抽取并展示：说话人占比、高频词（jieba 词性过滤）、原话金句、最后一条消息、时间跨度、情绪倾向（加权词典 + 否定词翻转 + 最长匹配）、关系推测（恋人/朋友/家人/同事/同学）
 - 歌词 prompt 强制引用至少 2~3 个聊天素材，拒绝空泛抒情
 
 ### 2. 歌词生成
 
-- 单次 LLM 调用输出**结构化 JSON**（标题 / 风格 / BPM / 情绪 / 段落 / 行）
-- Prompt 带 2 个高质量 few-shot，并写明硬性规则：副歌重复、偶数行押韵、每行字数、禁止套话意象
+- 单次 LLM 调用输出**结构化 JSON**（标题 / 风格 / BPM / 情绪 / story 故事线 / 段落 / 行）
+- Prompt 按风格选择 few-shot（抖音伤感 / 说唱 / 民谣 / 流行 / 诗歌各有专属示例），并写明硬性规则：副歌重复、押韵、每行字数、禁止套话意象
+- **按风格自动选择押韵方式**：`even` 偶行押韵 / `all` 全押 / `aabb` / `abab` / `free`（现代诗），说唱额外考核**双押率**
 - 生成后自动校验（押韵率、字数、副歌重复、素材引用、禁用套话），不通过则**定向重写一次**
 - 流式 token 实时显示已写出的歌词行
-- 输出含 LRC 时间轴，以及可解释的规则质量分（结构/句长/押韵/素材引用/Hook/去套话）
+- 输出含 LRC 时间轴，以及可解释的规则质量分（结构/句长/押韵/素材引用/Hook/去套话，说唱含双押）
+- **按段落局部改写**：不满意某一段时，只重写这一段（更短 / 更长 / 更口语 / 更诗意 / 押韵 / 换 Hook / 自定义指令），副歌多处自动同步
 - **高级模式**：并发多候选 + LLM 评审（hook / imagery / fit / craft）选出最优
 - 诗歌模式：现代诗 / 古典诗 / 意象派 / 日记体
 
 ### 3. 歌词 → 歌曲
 
 - **确定性旋律生成**：同一歌词 + 风格永远得到同一旋律；主歌/副歌/桥段各自复用动机，两次副歌旋律完全一致；正确调性和弦进行；前奏 / 过门 / 尾奏
-- **多轨编曲**：主旋律 + 和弦铺底 + 贝斯 + 轻鼓点（MIDI → pretty_midi / FluidSynth 渲染）
+- **依字行腔**：按普通话四声微调旋律走向（三/四声下行、一/二声上行），唱起来更顺
+- **多轨编曲（44.1kHz 立体声）**：主旋律 + 和弦铺底（声像偏移）+ 贝斯 + 鼓组，按段落能量编排（前奏 0.55 → 副歌 1.0 → 尾奏 0.42），每段不同鼓点型；pretty_midi / FluidSynth 渲染，失败回退 numpy 合成
 - **共振峰歌声合成（本地、无需联网）**：按拼音韵母选 F1/F2/F3 共振峰，声母做爆破/擦音/鼻音处理，带滑音、颤音、气声；每个字严格落在旋律的音高与起拍上
-- **混音母带**：人声与伴奏时间轴对齐、软限幅、响度归一，ffmpeg 导出 MP3（loudnorm）
+- **混音母带**：人声与伴奏时间轴对齐、软限幅、rms 归一，ffmpeg 导出 MP3（loudnorm，带重试）
+- **可插拔外部音乐生成服务**：设置 `MUSIC_PROVIDER=http` 可转发到 Suno/MiniMax/Mureka/ACE-Step 兼容网关，失败自动回退本地引擎（前端会提示已回退）
 - 模式：歌声+伴奏 / 纯伴奏 / 纯人声 / TTS 朗读对照（可选 edge-tts，失败自动回退本地合成）
 - 可调 BPM、伴奏音量、人声音量；自动清理过期输出文件
+
+### 4. 界面与体验
+
+- 生成历史（localStorage，最多 20 条）一键恢复之前的歌词与参数，可单条删除或清空
+- 歌词分享卡片：Canvas 绘制 960×1280 海报，可下载 PNG / 复制歌词
+- 失败时按错误码给出中文引导（未配置 Key / Key 无效 / 限流 / 超时 / 唱歌超时等）
+- 所有响应带 `X-Request-ID`，后端日志为结构化 JSON，便于排查一次生成的全链路
 
 ## 快速开始
 
@@ -135,6 +146,9 @@ npm run dev   # http://localhost:5173，自动代理 /api 到 8000
 | `OUTPUT_RETENTION_HOURS` | `24` | 生成音频保留小时数 |
 | `MAX_OUTPUT_FILES` | `200` | 生成音频最大保留数量 |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `60` / `2` | LLM 超时与重试 |
+| `MUSIC_PROVIDER` | `local` | `local` 本地引擎；`http` 转发到外部音乐生成网关 |
+| `MUSIC_API_BASE` | 空 | 外部网关地址（`POST /generate`，可选轮询 `GET /tasks/{id}`） |
+| `MUSIC_API_KEY` | 空 | 外部网关鉴权 Key |
 
 ## API
 
@@ -145,6 +159,7 @@ npm run dev   # http://localhost:5173，自动代理 /api 到 8000
 | `POST` | `/api/chat/parse` | 解析聊天记录并抽取素材 |
 | `POST` | `/api/generate` | 同步生成歌词/诗歌 |
 | `POST` | `/api/generate/stream` | **SSE 流式生成**（parse → prompt → token → [rewrite] → final） |
+| `POST` | `/api/generate/rewrite-section` | 局部改写某一段（预设指令或自定义），副歌自动同步 |
 | `POST` | `/api/sing` | 同步生成歌曲 |
 | `POST` | `/api/sing/stream` | **SSE 流式生成歌曲**（parse → melody → midi → synth → vocal → mix → final） |
 | `GET` | `/api/sing/audio/{filename}` | 下载生成的音频 |
@@ -172,9 +187,15 @@ backend/
   schemas/                 # 请求 / 响应模型
   services/
     chat_parser.py         # 聊天解析 + 素材提取（WeFlow / ChatLab 兼容）
-    lyric_engine.py        # 结构化歌词 prompt / 校验 / 重写 / 评分 / LRC / LLM 评审
+    lyric_styles.py        # 风格 / 押韵模式 / few-shot 示例
+    lyric_utils.py         # JSON 提取、规范化、纯文本 / LRC / Hook
+    lyric_validation.py    # 押韵、结构、套话、素材覆盖校验
+    lyric_scoring.py       # 透明规则质量评分
+    lyric_engine.py        # 歌词 prompt 构建 / 生成主流程 / LLM 评审 / 局部改写
+    section_rewriter.py    # 按段落局部改写服务
     llm_client.py          # openai SDK 异步客户端（超时/重试/错误分类）
     generator.py           # 歌词生成编排（SSE）
+    music_providers.py     # 可插拔外部音乐生成服务（http 网关 + 自动回退）
     singer.py              # 歌曲生成编排（SSE）
     demo_data.py           # Demo 模式样例
 
@@ -194,9 +215,11 @@ examples/
 ## 测试
 
 ```bash
-python -m pytest tests -q
+python -m pytest tests -q --cov --cov-report=term   # 约 90 项用例，核心代码覆盖率 ~81%
 python -m ruff check backend agent_os/melody_generator.py agent_os/audio_engine.py tests
 ```
+
+CI 同时跑后端 lint + 覆盖率门禁（≥75%）与前端 `npm run build`。
 
 ## 隐私说明
 
