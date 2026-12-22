@@ -25,6 +25,7 @@ from agent_os.audio_engine import (
     MidiSynthesizer,
     VocalGenerator,
     ensure_soundfont,
+    save_wav,
     prune_output_dir,
     cleanup_temp_files,
 )
@@ -220,9 +221,7 @@ async def stream_sing_async(req) -> AsyncIterator[Dict[str, Any]]:
             inst_audio = await asyncio.to_thread(AudioMixer._load, instrumental_path)
 
             mastered = AudioMixer.master(inst_audio)
-            from agent_os.audio_engine import save_wav
-
-            result_path = WAV = save_wav(mastered, output_wav)
+            result_path = save_wav(mastered, output_wav)
         else:
             result_path = await asyncio.to_thread(
                 AudioMixer.mix, instrumental_path, [vocal_path], output_wav, inst_vol, vocal_vol

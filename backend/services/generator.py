@@ -467,7 +467,7 @@ def _build_final(
             "emotion_arc": f"{payload.get('emotion', 'nostalgic')}",
             "style_decisions": {
                 "style": label,
-                "expression": getattr_for_explanation(payload),
+                "expression": "direct",
                 "bpm": payload.get("bpm", 0),
             },
             "structure_type": "sections-json",
@@ -487,10 +487,6 @@ def _build_final(
             "demo": demo,
         },
     }
-
-
-def getattr_for_explanation(payload: Dict[str, Any]) -> str:
-    return "direct"
 
 
 def _demo_chunks(text: str, size: int = 12) -> List[str]:
