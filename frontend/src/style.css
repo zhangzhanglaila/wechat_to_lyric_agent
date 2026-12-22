@@ -4,34 +4,31 @@
 
 @layer base {
   body {
-    @apply bg-bg-primary text-gray-200 font-mono;
+    @apply bg-bg-primary text-text-primary font-sans antialiased;
   }
 }
 
 @layer components {
-  .glass-card {
-    @apply bg-white/[0.04] border border-white/[0.08] rounded-xl;
+  .card {
+    @apply bg-white rounded-2xl shadow-card border border-border-light;
   }
-
-  .control-label {
-    @apply text-xs text-gray-500 uppercase tracking-wider mb-1;
-  }
-
-  .accent-border {
-    @apply border border-accent-purple/40;
-  }
-
-  .btn-primary {
-    @apply bg-accent-purple/20 hover:bg-accent-purple/30 border border-accent-purple/50
-           text-purple-200 px-4 py-2 rounded-lg text-sm font-mono
-           transition-all duration-200 cursor-pointer;
-  }
-
-  .btn-primary:disabled {
-    @apply opacity-40 cursor-not-allowed;
-  }
-
   .tag {
-    @apply text-xs px-2 py-0.5 rounded-full border border-white/10 text-gray-400;
+    @apply text-xs px-2 py-0.5 rounded-full border border-border-light text-text-secondary;
   }
+  .label {
+    @apply text-xs text-text-tertiary mb-1.5 block;
+  }
+  .input {
+    @apply w-full bg-gray-50 border border-border-light rounded-lg px-3 py-2 text-sm text-text-primary
+           focus:outline-none focus:border-bilibili-blue focus:ring-2 focus:ring-bilibili-blue/20;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 3px;
 }

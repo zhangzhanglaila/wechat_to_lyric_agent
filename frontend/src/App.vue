@@ -2,199 +2,179 @@
   <div class="min-h-screen bg-bg-primary text-text-primary font-sans">
 
     <!-- Header -->
-    <header class="bg-white border-b border-border-light px-6 py-4 sticky top-0 z-50">
-      <div class="max-w-7xl mx-auto flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg bg-bilibili-blue flex items-center justify-center text-white font-bold text-sm">
-            G
-          </div>
-          <div>
-            <h1 class="text-base font-bold text-text-primary tracking-wide">
-              WeChat2Song
-            </h1>
-            <p class="text-xs text-text-tertiary">
-              微信聊天记录 -> 中文歌词 -> 可播放歌曲 demo
-            </p>
+    <header class="bg-white border-b border-border-light px-4 md:px-6 py-3 sticky top-0 z-50">
+      <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-bilibili-blue flex items-center justify-center text-white font-bold text-sm flex-shrink-0">G</div>
+          <div class="min-w-0">
+            <h1 class="text-base font-bold tracking-wide truncate">WeChat2Song</h1>
+            <p class="text-xs text-text-tertiary truncate hidden sm:block">微信聊天记录 → 中文歌词 → 可播放歌曲</p>
           </div>
         </div>
-        <div class="flex items-center gap-3">
-          <!-- LLM 状态指示 -->
+        <div class="flex items-center gap-2 flex-shrink-0">
           <button @click="testLLM" :disabled="llmLoading"
                   class="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-border-light hover:border-bilibili-blue transition-colors">
             <span class="w-2 h-2 rounded-full" :class="llmStatus === 'ok' ? 'bg-green-500' : llmStatus === 'error' ? 'bg-red-500' : 'bg-gray-400'"></span>
             <span class="text-text-secondary">{{ llmStatusText }}</span>
           </button>
-          <div class="flex items-center gap-1.5 text-xs text-text-tertiary">
-            <span class="tag">v1.0</span>
-            <span>chat to lyrics</span>
-            <span>·</span>
-            <span>SSE streaming</span>
-            <span>·</span>
-            <span>lyrics to song</span>
-          </div>
+          <a href="/docs" target="_blank" class="hidden md:inline text-xs text-text-tertiary hover:text-bilibili-blue">API 文档</a>
         </div>
       </div>
     </header>
 
-    <main class="max-w-7xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <main class="max-w-7xl mx-auto px-4 md:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
 
       <!-- Left: Input + Controls -->
       <div class="lg:col-span-4 flex flex-col gap-4">
 
         <!-- Input Card -->
-        <div class="bg-white rounded-2xl shadow-card p-5">
+        <div class="card p-5">
           <div class="flex items-center gap-2 mb-3">
             <div class="w-1.5 h-4 bg-bilibili-blue rounded-full"></div>
-            <span class="text-sm font-bold text-text-primary">输入</span>
+            <span class="text-sm font-bold">输入</span>
+            <label class="ml-auto text-xs text-bilibili-blue cursor-pointer hover:underline">
+              导入 JSON
+              <input type="file" accept=".json,.txt" class="hidden" @change="onImportFile" />
+            </label>
           </div>
           <textarea
             v-model="inputText"
-            class="w-full bg-gray-50 border border-border-light rounded-xl
-                   px-3 py-2.5 text-sm text-text-primary placeholder-text-tertiary
-                   resize-none focus:outline-none focus:border-bilibili-blue focus:ring-2 focus:ring-bilibili-blue/20
-                   transition-all"
-            rows="4"
-            placeholder="粘贴微信聊天记录、关键词或一段故事..."
+            class="w-full bg-gray-50 border border-border-light rounded-xl px-3 py-2.5 text-sm
+                   placeholder-text-tertiary resize-none focus:outline-none focus:border-bilibili-blue focus:ring-2 focus:ring-bilibili-blue/20"
+            rows="7"
+            placeholder="粘贴微信聊天记录（小明：xxx）、WeFlow/ChatLab 导出的 JSON，或一句主题关键词..."
           />
-          <div class="flex gap-2 mt-3">
-            <select v-model="mode" class="flex-1 bg-gray-50 border border-border-light rounded-lg px-2 py-1.5 text-xs text-text-secondary">
-              <option value="lyrics">🎵 lyrics</option>
-              <option value="poem">📝 poem</option>
+          <div class="flex gap-2 mt-3 flex-wrap">
+            <select v-model="mode" class="bg-gray-50 border border-border-light rounded-lg px-2 py-1.5 text-xs flex-1 min-w-[90px]">
+              <option value="lyrics">🎵 歌词</option>
+              <option value="poem">📝 诗歌</option>
             </select>
             <button @click="generate" :disabled="loading || !inputText.trim()"
-                    class="flex-1 flex items-center justify-center gap-2 bg-bilibili-blue hover:bg-bilibili-blue/90 text-white rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                    class="flex items-center justify-center gap-2 bg-bilibili-blue hover:bg-bilibili-blue/90 text-white rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex-1 min-w-[90px]">
               <svg v-if="loading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-dasharray="20 40" stroke-linecap="round"/>
               </svg>
-              <span>{{ loading ? '生成中...' : '▶ 生成' }}</span>
+              <span>{{ loading ? '生成中...' : '▶ 生成歌词' }}</span>
             </button>
-            <button @click="sing" :disabled="singing || !streamingText.trim()"
-                    class="flex items-center justify-center gap-1.5 bg-bilibili-pink hover:bg-bilibili-pink/90 text-white rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+            <button @click="cancelGenerate" v-if="loading"
+                    class="text-xs px-3 py-1.5 rounded-lg border border-border-light text-text-secondary hover:text-red-500 hover:border-red-300">
+              取消
+            </button>
+            <button @click="sing" :disabled="singing || !lyricForSing.trim()"
+                    class="flex items-center justify-center gap-1.5 bg-bilibili-pink hover:bg-bilibili-pink/90 text-white rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed">
               <svg v-if="singing" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-dasharray="20 40" stroke-linecap="round"/>
               </svg>
-              <span>{{ singing ? '演唱中...' : '🎤 Sing' }}</span>
+              <span>{{ singing ? '演唱中...' : '🎤 生成歌曲' }}</span>
+            </button>
+            <button @click="cancelSing" v-if="singing"
+                    class="text-xs px-3 py-1.5 rounded-lg border border-border-light text-text-secondary hover:text-red-500 hover:border-red-300">
+              取消
             </button>
           </div>
         </div>
 
         <!-- Control Panel -->
-        <div class="bg-white rounded-2xl shadow-card p-5">
+        <div class="card p-5">
           <div class="flex items-center gap-2 mb-4">
             <div class="w-1.5 h-4 bg-bilibili-pink rounded-full"></div>
-            <span class="text-sm font-bold text-text-primary">控制面板</span>
-            <span class="ml-auto text-xs text-text-tertiary">实时调参</span>
+            <span class="text-sm font-bold">控制面板</span>
           </div>
 
           <div class="space-y-4">
-            <!-- Style -->
             <div>
-              <label class="text-xs text-text-tertiary mb-1.5 block">风格 Style</label>
-              <select v-model="style" class="w-full bg-gray-50 border border-border-light rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-bilibili-blue">
+              <label class="label">风格 Style</label>
+              <select v-model="style" class="input">
                 <option value="douyin_sad">💧 抖音伤感</option>
-                <option value="rap">🎤 说唱 Rap</option>
+                <option value="rap">🎤 中文说唱</option>
                 <option value="emo_pop">🔥 Emo流行</option>
                 <option value="pop">💗 流行 Pop</option>
-                <option value="modern">🌙 现代诗</option>
-                <option value="classical">🏯 古典</option>
-                <option value="imagist">✨ 意象派</option>
-                <option value="diary">📖 日记体</option>
+                <option value="heartbreak">💔 失恋</option>
+                <option value="folk">🎸 民谣</option>
+                <option value="jay_chou">🎹 周杰伦式</option>
+                <option value="modern" v-if="mode === 'poem'">🌙 现代诗</option>
+                <option value="classical" v-if="mode === 'poem'">🏯 古典诗</option>
+                <option value="imagist" v-if="mode === 'poem'">✨ 意象派</option>
+                <option value="diary" v-if="mode === 'poem'">📖 日记体</option>
               </select>
             </div>
 
-            <!-- Expression -->
-            <div>
-              <label class="text-xs text-text-tertiary mb-1.5 block">表达方式</label>
-              <select v-model="expression" class="w-full bg-gray-50 border border-border-light rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-bilibili-blue">
-                <option value="">自动</option>
-                <option value="direct">💬 直接</option>
-                <option value="metaphor">🌹 隐喻</option>
-                <option value="self_mock">😏 自嘲</option>
-              </select>
-            </div>
-
-            <!-- Lyric Density -->
-            <div>
-              <label class="text-xs text-text-tertiary mb-1.5 block">
-                句长风格
-                <span class="text-bilibili-blue font-medium">{{ lyricDensity || '自动' }}</span>
-              </label>
-              <select v-model="lyricDensity" :disabled="mode === 'poem'"
-                      class="w-full bg-gray-50 border border-border-light rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-bilibili-blue disabled:opacity-50">
-                <option value="">自动</option>
-                <option value="short">短句 Short</option>
-                <option value="medium">中等 Medium</option>
-                <option value="long">长句 Long</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="text-xs text-text-tertiary mb-1.5 block">生成模式</label>
-              <div class="grid grid-cols-2 rounded-lg border border-border-light bg-gray-50 p-1">
-                <button
-                  type="button"
-                  @click="advancedMode = false"
-                  class="rounded-md px-3 py-2 text-xs font-semibold transition-colors"
-                  :class="!advancedMode ? 'bg-white text-bilibili-blue shadow-sm' : 'text-text-tertiary hover:text-text-secondary'"
-                >
-                  Simple Mode ⚡
-                </button>
-                <button
-                  type="button"
-                  @click="advancedMode = true"
-                  class="rounded-md px-3 py-2 text-xs font-semibold transition-colors"
-                  :class="advancedMode ? 'bg-white text-bilibili-pink shadow-sm' : 'text-text-tertiary hover:text-text-secondary'"
-                >
-                  Advanced Mode
-                </button>
-              </div>
-              <p class="mt-1.5 text-xs text-text-tertiary">
-                {{ advancedMode ? '高质量生成：多候选、重排、精修，耗时更长。' : '默认模式：先快速把聊天故事写成歌词，再继续生成歌曲 demo。' }}
-              </p>
-            </div>
-
-            <!-- Sliders row -->
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="text-xs text-text-tertiary mb-1.5 flex justify-between">
-                  <span>情绪强度</span>
-                  <span class="text-bilibili-blue font-bold">{{ intensity }}</span>
-                </label>
-                <input type="range" v-model="intensity" min="0" max="1" step="0.1"
-                       class="w-full accent-bilibili-blue" />
+                <label class="label">表达方式</label>
+                <select v-model="expression" class="input">
+                  <option value="">自动</option>
+                  <option value="direct">直接</option>
+                  <option value="metaphor">隐喻</option>
+                  <option value="self_mock">自嘲</option>
+                </select>
               </div>
-              <div v-if="advancedMode">
-                <label class="text-xs text-text-tertiary mb-1.5 flex justify-between">
-                  <span>Beam Width</span>
-                  <span class="text-bilibili-blue font-bold">{{ beamWidth }}</span>
-                </label>
-                <input type="range" v-model="beamWidth" min="1" max="4" step="1"
-                       class="w-full accent-bilibili-blue" />
+              <div>
+                <label class="label">句长</label>
+                <select v-model="lyricDensity" :disabled="mode === 'poem'" class="input disabled:opacity-50">
+                  <option value="">自动</option>
+                  <option value="short">短句</option>
+                  <option value="medium">中等</option>
+                  <option value="long">长句</option>
+                </select>
               </div>
-              <div v-if="advancedMode">
-                <label class="text-xs text-text-tertiary mb-1.5 flex justify-between">
-                  <span>最大优化</span>
-                  <span class="text-bilibili-blue font-bold">{{ maxRefine }}</span>
-                </label>
-                <input type="range" v-model="maxRefine" min="0" max="5" step="1"
-                       class="w-full accent-bilibili-blue" />
-              </div>
-              <div v-if="advancedMode">
-                <label class="text-xs text-text-tertiary mb-1.5 flex justify-between">
+            </div>
+
+            <div>
+              <label class="label flex justify-between">
+                <span>情绪强度</span>
+                <span class="text-bilibili-blue font-bold">{{ intensity }}</span>
+              </label>
+              <input type="range" v-model.number="intensity" min="0" max="1" step="0.1" class="w-full accent-bilibili-blue" />
+            </div>
+
+            <!-- Advanced -->
+            <div>
+              <label class="flex items-center gap-2 text-xs text-text-secondary cursor-pointer py-1">
+                <input type="checkbox" v-model="advancedMode" class="w-4 h-4 rounded accent-bilibili-pink" />
+                高级模式（多候选 + LLM 评审，更慢）
+              </label>
+              <div v-if="advancedMode" class="mt-2">
+                <label class="label flex justify-between">
                   <span>候选数</span>
                   <span class="text-bilibili-blue font-bold">{{ candidates }}</span>
                 </label>
-                <input type="range" v-model="candidates" min="1" max="6" step="1"
-                       class="w-full accent-bilibili-blue" />
+                <input type="range" v-model.number="candidates" min="2" max="3" step="1" class="w-full accent-bilibili-blue" />
               </div>
             </div>
 
-            <!-- Explain toggle -->
-            <label class="flex items-center gap-2.5 cursor-pointer py-1">
-              <input type="checkbox" v-model="explain"
-                     class="w-4 h-4 rounded border-border-light bg-gray-50 text-bilibili-blue focus:ring-bilibili-blue/30" />
-              <span class="text-sm text-text-secondary">显示创作说明</span>
-            </label>
+            <!-- Sing options -->
+            <div class="pt-3 border-t border-border-light">
+              <div class="flex items-center gap-2 mb-3">
+                <div class="w-1 h-3 bg-bilibili-pink rounded-full"></div>
+                <span class="text-xs font-semibold text-text-secondary">唱歌设置</span>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="label">模式</label>
+                  <select v-model="singMode" class="input">
+                    <option value="full">歌声 + 伴奏</option>
+                    <option value="instrumental">纯伴奏</option>
+                    <option value="vocal_only">纯人声</option>
+                    <option value="speech">TTS 朗读对照</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="label">语速 BPM（0=默认）</label>
+                  <input type="number" v-model.number="tempo" min="0" max="200" class="input" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3 mt-3">
+                <div>
+                  <label class="label flex justify-between"><span>伴奏</span><span>{{ instVolume }}</span></label>
+                  <input type="range" v-model.number="instVolume" min="0" max="1" step="0.05" class="w-full accent-bilibili-blue" />
+                </div>
+                <div>
+                  <label class="label flex justify-between"><span>人声</span><span>{{ vocalVolume }}</span></label>
+                  <input type="range" v-model.number="vocalVolume" min="0" max="1" step="0.05" class="w-full accent-bilibili-blue" />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -202,70 +182,71 @@
       <!-- Right: Results -->
       <div class="lg:col-span-8 flex flex-col gap-4">
 
-        <!-- Pipeline Live View -->
-        <LivePipeline v-if="loading || pipelineSteps.length > 0" :steps="pipelineSteps" />
+        <ChatSummaryCard v-if="chatSummary" :summary="chatSummary" />
 
-        <div v-if="errorMessage"
-             class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
+        <LivePipeline v-if="loading || pipelineSteps.length > 0" :steps="pipelineSteps" title="Lyric Pipeline" />
+
+        <div v-if="errorMessage" class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
           <div class="font-semibold mb-1">生成失败</div>
           <div>{{ errorMessage }}</div>
           <div v-if="requestId" class="mt-2 text-xs text-red-400">Request ID: {{ requestId }}</div>
+          <button @click="generate" class="mt-2 text-xs px-3 py-1 rounded border border-red-300 hover:bg-red-100">重试</button>
         </div>
 
         <div v-if="loading || streamingText"
-             class="bg-white rounded-2xl shadow-card p-5 border border-border-light">
+             class="card p-5">
           <div class="flex items-center gap-2 mb-4">
             <div class="w-1 h-3 bg-bilibili-blue rounded-full"></div>
             <span class="text-xs font-semibold text-text-secondary uppercase tracking-widest">Live Output</span>
-            <span class="ml-auto text-xs text-text-tertiary">
-              生成中 {{ elapsedSeconds.toFixed(1) }}s
-            </span>
+            <span class="ml-auto text-xs text-text-tertiary">生成中 {{ elapsedSeconds.toFixed(1) }}s</span>
           </div>
-          <p class="min-h-32 text-sm leading-7 text-text-primary whitespace-pre-wrap">{{ streamingText || '正在等待首 token...' }}</p>
+          <p class="min-h-32 text-sm leading-7 whitespace-pre-wrap">{{ streamingText || '正在等待模型输出...' }}</p>
         </div>
 
-        <!-- Final Results -->
-        <ResultComparison v-if="result" :result="result" />
+        <ResultComparison v-if="result && !loading" :result="result" />
 
-        <!-- Explanation -->
-        <ExplanationPanel v-if="result && result.explanation" :explanation="result.explanation" />
+        <LivePipeline v-if="singing || singPipelineSteps.length > 0" :steps="singPipelineSteps" title="Sing Pipeline" />
 
-        <!-- Sing Pipeline -->
-        <LivePipeline v-if="singing || singPipelineSteps.length > 0" :steps="singPipelineSteps" />
-
-        <!-- Audio Player -->
-        <div v-if="audioUrl"
-             class="bg-white rounded-2xl shadow-card p-5 border border-border-light">
+        <div v-if="audioUrl" class="card p-5">
           <div class="flex items-center gap-2 mb-3">
             <div class="w-1 h-3 bg-bilibili-pink rounded-full"></div>
             <span class="text-xs font-semibold text-text-secondary uppercase tracking-widest">Audio Player</span>
-            <span class="ml-auto text-xs text-text-tertiary">{{ singFilename }}</span>
+            <span class="ml-auto text-xs text-text-tertiary">{{ singInfo }}</span>
           </div>
           <audio ref="audioPlayer" :src="audioUrl" controls class="w-full rounded-lg"></audio>
+          <div class="flex gap-2 mt-3 flex-wrap">
+            <a :href="audioUrl" :download="singFilename"
+               class="text-xs px-3 py-1.5 rounded-lg bg-bilibili-pink text-white hover:bg-bilibili-pink/90">
+              下载 {{ singFilename }}
+            </a>
+            <span v-if="singMeta" class="text-xs text-text-tertiary self-center">{{ singMeta }}</span>
+          </div>
         </div>
 
-        <!-- Sing Error -->
-        <div v-if="singErrorMessage"
-             class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
-          <div class="font-semibold mb-1">演唱失败</div>
+        <div v-if="singErrorMessage" class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
+          <div class="font-semibold mb-1">唱歌失败</div>
           <div>{{ singErrorMessage }}</div>
+          <button @click="sing" class="mt-2 text-xs px-3 py-1 rounded border border-red-300 hover:bg-red-100">重试</button>
         </div>
 
         <!-- Empty state -->
         <div v-if="!loading && pipelineSteps.length === 0 && !result"
-             class="bg-white rounded-2xl shadow-card p-12 flex flex-col items-center gap-5 text-center">
-          <div class="w-20 h-20 rounded-2xl bg-bilibili-blue/10 flex items-center justify-center">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" class="text-bilibili-blue">
+             class="card p-10 flex flex-col items-center gap-4 text-center">
+          <div class="w-16 h-16 rounded-2xl bg-bilibili-blue/10 flex items-center justify-center">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" class="text-bilibili-blue">
               <path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               <circle cx="6" cy="18" r="3" fill="currentColor"/>
               <circle cx="18" cy="16" r="3" fill="currentColor"/>
             </svg>
           </div>
           <div>
-            <p class="text-text-primary font-medium text-base">WeChat2Song</p>
-            <p class="text-text-tertiary text-sm mt-1">粘贴聊天记录，生成中文歌词</p>
-            <p class="text-text-tertiary text-xs mt-0.5">生成后点击「Sing」继续合成可播放歌曲</p>
+            <p class="font-medium">粘贴微信聊天记录，生成一首能唱的中文歌</p>
+            <p class="text-text-tertiary text-sm mt-1">支持纯文本「昵称：内容」、WeFlow / ChatLab 导出的 JSON</p>
+            <p class="text-text-tertiary text-xs mt-1">没配 API Key 也能用 Demo 模式完整体验流程</p>
           </div>
+          <button @click="loadExample" class="text-xs px-3 py-1.5 rounded-lg border border-border-light hover:border-bilibili-blue">
+            填入示例聊天记录
+          </button>
         </div>
       </div>
     </main>
@@ -273,10 +254,17 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import LivePipeline from './components/LivePipeline.vue'
 import ResultComparison from './components/ResultComparison.vue'
-import ExplanationPanel from './components/ExplanationPanel.vue'
+import ChatSummaryCard from './components/ChatSummaryCard.vue'
+
+const EXAMPLE_CHAT = `小明：亲爱的，新年快乐！
+小红：新年快乐呀～今年是我们在一起的第三年了
+小明：记得我们第一次见面是在咖啡店
+小红：你当时穿了一条白裙子
+小明：下周我们一起去看樱花吧
+小红：拉钩上吊，一百年不许变`
 
 const inputText = ref('')
 const mode = ref('lyrics')
@@ -284,11 +272,14 @@ const style = ref('douyin_sad')
 const expression = ref('')
 const lyricDensity = ref('')
 const intensity = ref(0.8)
-const beamWidth = ref(2)
-const maxRefine = ref(0)
-const candidates = ref(1)
+const candidates = ref(2)
 const advancedMode = ref(false)
-const explain = ref(true)
+
+// sing options
+const singMode = ref('full')
+const tempo = ref(0)
+const instVolume = ref(0.6)
+const vocalVolume = ref(0.85)
 
 const loading = ref(false)
 const pipelineSteps = ref([])
@@ -297,18 +288,46 @@ const streamingText = ref('')
 const errorMessage = ref('')
 const requestId = ref('')
 const elapsedSeconds = ref(0)
+const chatSummary = ref(null)
 let elapsedTimer = null
+let generateController = null
+
 const llmStatus = ref('unknown')
 const llmStatusText = ref('LLM 状态')
 const llmLoading = ref(false)
 
-// Sing state
 const singing = ref(false)
 const singPipelineSteps = ref([])
 const audioUrl = ref('')
 const singFilename = ref('')
+const singMeta = ref('')
 const singErrorMessage = ref('')
-const audioPlayer = ref(null)
+let singController = null
+
+const lyricForSing = computed(() => {
+  if (result.value?.lyric_marked) return result.value.lyric_marked
+  return streamingText.value
+})
+
+const singInfo = computed(() => {
+  if (!result.value?.title) return singFilename.value
+  return `《${result.value.title}》 · ${singFilename.value}`
+})
+
+function loadExample() {
+  inputText.value = EXAMPLE_CHAT
+}
+
+function onImportFile(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    inputText.value = String(reader.result || '')
+    e.target.value = ''
+  }
+  reader.readAsText(file, 'utf-8')
+}
 
 async function testLLM() {
   llmLoading.value = true
@@ -318,7 +337,7 @@ async function testLLM() {
     const data = await resp.json()
     if (data.status === 'success') {
       llmStatus.value = 'ok'
-      llmStatusText.value = 'LLM 正常'
+      llmStatusText.value = `LLM 正常 (${data.elapsed}s)`
     } else {
       llmStatus.value = 'error'
       llmStatusText.value = 'LLM 失败'
@@ -331,6 +350,10 @@ async function testLLM() {
   }
 }
 
+function cancelGenerate() {
+  try { generateController?.abort() } catch {}
+}
+
 async function generate() {
   if (!inputText.value.trim() || loading.value) return
 
@@ -340,11 +363,13 @@ async function generate() {
   streamingText.value = ''
   errorMessage.value = ''
   requestId.value = ''
+  chatSummary.value = null
   elapsedSeconds.value = 0
   const startedAt = performance.now()
   elapsedTimer = window.setInterval(() => {
     elapsedSeconds.value = (performance.now() - startedAt) / 1000
   }, 100)
+  generateController = new AbortController()
 
   const payload = {
     text: inputText.value,
@@ -353,23 +378,20 @@ async function generate() {
     intensity: intensity.value,
     expression: expression.value || undefined,
     lyric_density: lyricDensity.value || undefined,
-    beam_width: parseInt(beamWidth.value),
-    candidates: advancedMode.value ? parseInt(candidates.value) : 1,
-    max_refine_steps: advancedMode.value ? parseInt(maxRefine.value) : 0,
+    candidates: advancedMode.value ? candidates.value : 1,
     advanced_mode: advancedMode.value,
-    explain: explain.value,
+    explain: true,
   }
 
   try {
     const resp = await fetch('/api/generate/stream', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: generateController.signal,
     })
-
     if (!resp.ok) {
-      const err = await resp.text()
-      throw new Error(`HTTP ${resp.status}: ${err}`)
+      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`)
     }
 
     const reader = resp.body.getReader()
@@ -379,48 +401,31 @@ async function generate() {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-
       buffer += decoder.decode(value, { stream: true })
-
-      // 按 SSE 事件分割（data: ...\n\n）
       const lines = buffer.split('\n')
-      buffer = lines.pop() || ''  // 不完整的行留在 buffer
+      buffer = lines.pop() || ''
 
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue
         let evt
-        try {
-          evt = JSON.parse(line.slice(6))
-        } catch (parseErr) {
-          if (parseErr.message !== '') console.warn('Parse error:', parseErr)
+        try { evt = JSON.parse(line.slice(6)) } catch { continue }
+
+        if (evt.data?.request_id) requestId.value = evt.data.request_id
+        if (evt.step === 'token') {
+          streamingText.value = evt.data?.partial_text || streamingText.value
           continue
         }
+        pipelineSteps.value.push(evt)
 
-        if (evt.data?.request_id) {
-          requestId.value = evt.data.request_id
+        if (evt.step === 'parse' && evt.data?.kind === 'chat' && evt.data.summary) {
+          chatSummary.value = evt.data.summary
         }
-
-        // 分发步骤（去重更新）
-        const existing = pipelineSteps.value.findIndex(
-          s => s.step === evt.step && (evt.data?.candidate === undefined || s.data?.candidate === evt.data?.candidate)
-        )
-        if (existing >= 0) {
-          pipelineSteps.value[existing] = evt
-        } else {
-          pipelineSteps.value.push(evt)
-        }
-
         if (evt.step === 'error') {
           errorMessage.value = evt.msg || '生成失败'
           loading.value = false
           try { await reader.cancel() } catch {}
           return
         }
-
-        if (evt.step === 'token') {
-          streamingText.value = evt.data?.partial_text || streamingText.value
-        }
-
         if (evt.step === 'final') {
           result.value = evt.data
           streamingText.value = evt.data?.optimized_text || streamingText.value
@@ -428,9 +433,12 @@ async function generate() {
       }
     }
   } catch (err) {
-    console.error('Generate failed:', err)
-    errorMessage.value = err.message
-    pipelineSteps.value.push({ step: 'error', msg: '生成失败: ' + err.message })
+    if (err.name === 'AbortError') {
+      errorMessage.value = '已取消生成'
+    } else {
+      console.error('Generate failed:', err)
+      errorMessage.value = err.message
+    }
   } finally {
     loading.value = false
     if (elapsedTimer) {
@@ -440,33 +448,39 @@ async function generate() {
   }
 }
 
+function cancelSing() {
+  try { singController?.abort() } catch {}
+}
+
 async function sing() {
-  if (!streamingText.value.trim() || singing.value) return
+  if (!lyricForSing.value.trim() || singing.value) return
 
   singing.value = true
   singPipelineSteps.value = []
   audioUrl.value = ''
   singFilename.value = ''
+  singMeta.value = ''
   singErrorMessage.value = ''
+  singController = new AbortController()
 
   const payload = {
-    lyrics: streamingText.value,
+    lyrics: lyricForSing.value,
     style: style.value,
-    mode: 'full',
-    instrumental_volume: 0.4,
-    vocal_volume: 0.8,
+    mode: singMode.value,
+    tempo: tempo.value,
+    instrumental_volume: instVolume.value,
+    vocal_volume: vocalVolume.value,
   }
 
   try {
     const resp = await fetch('/api/sing/stream', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: singController.signal,
     })
-
     if (!resp.ok) {
-      const err = await resp.text()
-      throw new Error(`HTTP ${resp.status}: ${err}`)
+      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`)
     }
 
     const reader = resp.body.getReader()
@@ -476,7 +490,6 @@ async function sing() {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() || ''
@@ -484,19 +497,9 @@ async function sing() {
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue
         let evt
-        try {
-          evt = JSON.parse(line.slice(6))
-        } catch {
-          continue
-        }
+        try { evt = JSON.parse(line.slice(6)) } catch { continue }
 
-        // 更新pipeline步骤
-        const existing = singPipelineSteps.value.findIndex(s => s.step === evt.step)
-        if (existing >= 0) {
-          singPipelineSteps.value[existing] = evt
-        } else {
-          singPipelineSteps.value.push(evt)
-        }
+        singPipelineSteps.value.push(evt)
 
         if (evt.step === 'error') {
           singErrorMessage.value = evt.msg || '演唱失败'
@@ -504,16 +507,25 @@ async function sing() {
           try { await reader.cancel() } catch {}
           return
         }
-
         if (evt.step === 'final' && evt.data) {
           audioUrl.value = evt.data.audio_url || ''
           singFilename.value = evt.data.filename || ''
+          const bits = []
+          if (evt.data.duration) bits.push(`时长约 ${evt.data.duration}s`)
+          if (evt.data.bpm) bits.push(`BPM ${evt.data.bpm}`)
+          if (evt.data.melody_key) bits.push(`调性 ${evt.data.melody_key}`)
+          if (evt.data.vocal_mode) bits.push(`人声 ${evt.data.vocal_mode}`)
+          singMeta.value = bits.join(' · ')
         }
       }
     }
   } catch (err) {
-    console.error('Sing failed:', err)
-    singErrorMessage.value = err.message
+    if (err.name === 'AbortError') {
+      singErrorMessage.value = '已取消唱歌'
+    } else {
+      console.error('Sing failed:', err)
+      singErrorMessage.value = err.message
+    }
   } finally {
     singing.value = false
   }
