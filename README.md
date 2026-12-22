@@ -35,22 +35,23 @@
 
 ```text
 【开场】
-咖啡店 靠窗的座位
+把「礼物」写了又删
 你穿着白裙 低下头笑
 【主歌】
 小明说我紧张得 话都说不清
-我只好把喜欢 藏进那杯拿铁
-你说的每句 我都刻进时节
-你说这是 我们说好的誓约
-【预副歌】
-可后来 消息停在了那天
+我只好把喜欢 藏在心里面
+我也是，爱你哟
+你说这是 我们说好的永远
 【副歌】
-樱花开了 你没来
-白裙子 还停在脑海
 说好的 永远都在
-怎么就散成尘埃
+白裙子 还停在脑海
+礼物 还留在口袋
+怎么就 散成尘埃
 ...
 ```
+
+更多脱敏样例（聊天原文 → Demo 歌词）在 `examples/`：
+`example_breakup.txt`（失恋）、`example_confession.txt`（告白）、`example_graduation.txt`（毕业）、`example_group.txt`（群聊搞笑），对应歌词见 `examples/demo_output/`。
 
 可试听成品：[`examples/demo_output/example_song.mp3`](examples/demo_output/example_song.mp3)（约 1 分 46 秒，92 BPM，A 小调，共振峰歌声 + 多轨编曲）。
 
