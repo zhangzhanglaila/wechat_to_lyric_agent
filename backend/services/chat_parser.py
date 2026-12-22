@@ -80,6 +80,23 @@ class ChatSummary:
             "story_hint": self.story_hint,
         }
 
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ChatSummary":
+        """从前端回传的 chat_summary 重建对象（缺失字段使用默认值）。"""
+        d = data or {}
+        return cls(
+            message_count=int(d.get("message_count", 0) or 0),
+            participants=list(d.get("participants") or []),
+            keywords=list(d.get("keywords") or []),
+            golden_lines=list(d.get("golden_lines") or []),
+            last_message=str(d.get("last_message") or ""),
+            time_span=str(d.get("time_span") or ""),
+            emotion=str(d.get("emotion") or "nostalgic"),
+            emotion_scores=dict(d.get("emotion_scores") or {}),
+            relationship=str(d.get("relationship") or ""),
+            story_hint=str(d.get("story_hint") or ""),
+        )
+
     def to_prompt_block(self, max_chars: int = 4000) -> str:
         """格式化为 LLM prompt 中的「聊天素材」段落。"""
         lines: List[str] = []

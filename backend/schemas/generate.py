@@ -39,6 +39,20 @@ class ChatParseRequest(BaseModel):
     text: Union[str, List[Dict[str, Any]], Dict[str, Any]] = Field(..., description="聊天文本或 JSON")
 
 
+class SectionRewriteRequest(BaseModel):
+    """局部改写请求：只重写一首歌中的某一段。"""
+    lyric: Dict[str, Any] = Field(..., description="当前结构化歌词（含 title/style/bpm/emotion/sections）")
+    section_index: int = Field(..., ge=0, description="要重写的段落下标（从 0 开始）")
+    instruction: str = Field(default="", description="自然语言改写要求")
+    preset: Optional[str] = Field(
+        default=None,
+        description="预设改写动作: shorter / longer / more_colloquial / more_poetic / rhyme / change_hook / keep_meaning",
+    )
+    style: Optional[str] = Field(default=None, description="风格 key（不传则用歌词里的) ")
+    mode: str = Field(default="lyrics", description="lyrics / poem")
+    chat_summary: Optional[Dict[str, Any]] = Field(default=None, description="聊天素材摘要（保持贴合）")
+
+
 class CandidateItem(BaseModel):
     index: int
     text: str

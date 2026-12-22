@@ -1111,3 +1111,119 @@ def evaluate_quality(
     total = sum(details[k] * w for k, w in weights.items())
     details["total"] = round(min(1.0, total), 2)
     return details["total"], details
+
+
+# ==================== 局部改写（改这一段） ====================
+
+
+REWRITE_SECTION_INSTRUCTIONS: Dict[str, str] = {
+    "shorter": "这一段更短、更凝练，每行 4-7 个字",
+    "longer": "这一段更长、细节更多，每行 8-14 个字",
+    "more_colloquial": "这一段更口语化、更直白，像在跟人说话",
+    "more_poetic": "这一段更有画面感和诗意，用具体意象代替直白抒情",
+    "rhyme": "这一段按当前押韵方式重写，确保偶数行严格押韵",
+    "change_hook": "把这一段的核心句（第一行）换成更抓耳、更容易记住的一句",
+    "keep_meaning": "保留这一段的意思和情绪，换一种说法重写，不要照抄",
+}
+
+
+def build_section_rewrite_messages(
+    payload: Dict[str, Any],
+    section_index: int,
+    instruction: str = "",
+    preset: Optional[str] = None,
+    style: Optional[str] = None,
+    mode: str = "lyrics",
+    summary: Optional[ChatSummary] = None,
+) -> Tuple[str, str]:
+    """构造「只改某一段」的 prompt，返回 (system, user)。"""
+    sections = payload.get("sections") or []
+    if not (0 <= section_index < len(sections)):
+        raise ValueError("section_index 超出范围")
+    target = sections[section_index]
+    target_lines = "\n".join(target.get("lines", []))
+    full_text = to_plain_text(payload)
+    guide = STYLE_GUIDE.get(style or payload.get("style") or "", "")
+    rhyme_rule = _rhyme_rule(style or payload.get("style"), mode)
+    extra_inst = instruction.strip()
+    if preset and preset in REWRITE_SECTION_INSTRUCTIONS:
+        extra_inst = (REWRITE_SECTION_INSTRUCTIONS[preset] + "。" + extra_inst).strip()
+    if not extra_inst:
+        extra_inst = "在保持整体风格与情绪的前提下重写这一段。"
+    material = summary.to_prompt_block(1200) if summary else "（无）"
+    section_type = target.get("type", "verse")
+    system = (
+        "你是严格的华语歌词编辑。只输出合法 JSON，不输出任何解释、Markdown 代码块或多余文字。"
+    )
+    user = f"""请只重写下面这首歌的第 {section_index + 1} 段（类型：{section_type}），其他段落保持不变。
+
+【当前完整歌词】
+{full_text}
+
+【要重写的这一段】
+{target_lines}
+
+【改写要求】
+{extra_inst}
+- 风格：{style_label(style or payload.get("style"), mode)}（{guide}）
+- 押韵方式：{RHYME_MODE_LABELS.get(resolve_rhyme_mode(style or payload.get("style"), mode), "偶数行押韵")}。{rhyme_rule}
+- 行数与这一段接近（{len(target.get("lines", []))} 行左右），每行 4-20 字
+- 不要出现老套句子：{_banned_cliche_text()}
+- 如果这段是副歌（chorus），两句副歌必须逐字相同：新写法要同时用于所有副歌段落
+- 仍然要贴合聊天素材（可参考）：{material[:600]}
+
+输出 JSON：
+{{"sections": [{{"type": "{section_type}", "lines": ["第一行", "..."]}}]}}
+"""
+    return system, user
+
+
+def extract_rewritten_section(raw: str) -> Optional[List[str]]:
+    """解析局部改写的返回：接受 {"sections":[...]} 或 {"lines":[...]} 或直接数组。"""
+    obj = extract_json_object(raw)
+    if obj is None:
+        text = _strip_code_fence(raw)
+        try:
+            arr = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        if isinstance(arr, list):
+            obj = {"lines": arr}
+        else:
+            return None
+    lines: List[str] = []
+    if isinstance(obj.get("sections"), list):
+        for sec in obj["sections"]:
+            if isinstance(sec, dict):
+                for x in sec.get("lines") or []:
+                    if isinstance(x, str) and _clean_line(x):
+                        lines.append(_clean_line(x))
+    elif isinstance(obj.get("lines"), list):
+        for x in obj["lines"]:
+            if isinstance(x, str) and _clean_line(x):
+                lines.append(_clean_line(x))
+    return lines or None
+
+
+def apply_section_rewrite(
+    payload: Dict[str, Any], section_index: int, new_lines: List[str]
+) -> Dict[str, Any]:
+    """
+    把新行应用到 payload：
+    - 替换目标段
+    - 如果目标段是副歌（chorus/hook），同步替换所有副歌段（保证两次副歌逐字一致）
+    - 返回深拷贝后的新 payload
+    """
+    import copy
+
+    new_payload = copy.deepcopy(payload)
+    sections = new_payload.get("sections") or []
+    if not (0 <= section_index < len(sections)):
+        raise ValueError("section_index 超出范围")
+    target_type = sections[section_index].get("type", "verse")
+    sections[section_index]["lines"] = list(new_lines)
+    if target_type in ("chorus", "hook"):
+        for i, sec in enumerate(sections):
+            if i != section_index and sec.get("type") == target_type:
+                sec["lines"] = list(new_lines)
+    return new_payload

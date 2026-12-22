@@ -1,6 +1,11 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from backend.schemas.generate import ChatParseRequest, GenerateRequest, GenerateResponse
+from backend.schemas.generate import (
+    ChatParseRequest,
+    GenerateRequest,
+    GenerateResponse,
+    SectionRewriteRequest,
+)
 from backend.services.chat_parser import analyze_chat
 from backend.services.generator import stream_generate_async
 
@@ -26,6 +31,24 @@ async def parse_chat(req: ChatParseRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return summary.to_dict()
+
+
+@router.post("/generate/rewrite-section")
+async def rewrite_section(req: SectionRewriteRequest):
+    """
+    局部改写：只重写结构化歌词中的某一段（保留其它段落）。
+    返回更新后的完整结构化歌词（含重新计算的 LRC / 质量分 / Hook）。
+    """
+    from backend.services.llm_client import LLMError
+    from backend.services.section_rewriter import rewrite_section_service
+
+    try:
+        return await rewrite_section_service(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except LLMError as e:
+        status = 503 if e.code in ("LLM_NOT_CONFIGURED", "LLM_AUTH_ERROR") else 502
+        raise HTTPException(status_code=status, detail=str(e))
 
 
 @router.post("/generate", response_model=GenerateResponse)
