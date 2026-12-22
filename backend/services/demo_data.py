@@ -43,7 +43,7 @@ def demo_lyric_payload(mode: str, style: Optional[str], summary: Optional[ChatSu
         "相册翻到 那一页樱花",
         "我们说好 要一起看日出",
         "现在只剩 聊天框里的话",
-        "一句一句 都写成了过去",
+        "一句一句 都写成了乐谱",
     ]
     chorus = ["樱花开了 你没来", "白裙子 还停在脑海", "说好的 永远都在", "怎么就散成尘埃"]
     outro = ["下次樱花 开的时候", "就当我 替你去了吧"]
