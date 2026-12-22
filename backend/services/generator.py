@@ -18,7 +18,7 @@ import uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from backend.config import get_settings
-from backend.services.chat_parser import ChatSummary, analyze_chat, parse_any, summarize
+from backend.services.chat_parser import ChatSummary, parse_any, summarize
 from backend.services.demo_data import demo_lyric_payload
 from backend.services.llm_client import LLMClient, LLMError, get_client
 from backend.services.lyric_engine import (
@@ -29,8 +29,6 @@ from backend.services.lyric_engine import (
     extract_hook,
     extract_json_object,
     extract_partial_lines,
-    flatten_sections,
-    generate_lyrics,
     normalize_payload,
     parse_judge,
     style_label,

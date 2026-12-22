@@ -1,0 +1,15 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 没有 .env 时以 Demo 模式运行
+      - DEMO_MODE=${DEMO_MODE:-}
+    volumes:
+      - ./output:/app/output
+      - ./assets/soundfonts:/app/assets/soundfonts
+    restart: unless-stopped

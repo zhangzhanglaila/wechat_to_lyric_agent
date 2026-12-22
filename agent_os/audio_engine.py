@@ -23,11 +23,7 @@ import numpy as np
 
 from agent_os.melody_generator import (
     CHORD_PROGRESSIONS,
-    SCALES,
     MelodySpec,
-    MusicStyle,
-    NoteSpec,
-    midi_to_pitch,
     pitch_to_midi,
 )
 
@@ -617,7 +613,7 @@ class VocalGenerator:
         os.makedirs(output_dir, exist_ok=True)
         voice = VocalGenerator._get_voice(emotion, voice_override)
         rate = VocalGenerator._get_tts_params(style).get("rate", "+10%")
-        lines = [l.strip() for l in re.sub(r"【[^】]*】", "", lyrics or "").splitlines() if l.strip()]
+        lines = [x.strip() for x in re.sub(r"【[^】]*】", "", lyrics or "").splitlines() if x.strip()]
         if not lines:
             raise ValueError("没有可朗读的歌词")
         segs: List[np.ndarray] = []

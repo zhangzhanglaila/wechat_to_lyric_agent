@@ -5,7 +5,6 @@ import pytest
 from backend.services.chat_parser import analyze_chat
 from backend.services.lyric_engine import (
     BANNED_CLICHES,
-    build_judge_prompt,
     build_lyric_messages,
     build_rewrite_prompt,
     check_rhyme,
@@ -13,7 +12,6 @@ from backend.services.lyric_engine import (
     extract_hook,
     extract_json_object,
     extract_partial_lines,
-    flatten_sections,
     generate_lyrics,
     normalize_payload,
     parse_judge,

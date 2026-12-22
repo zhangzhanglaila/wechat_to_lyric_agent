@@ -4,14 +4,24 @@
 fastapi>=0.100.0
 uvicorn[standard]>=0.23.0
 pydantic>=2.0.0
+pydantic-settings>=2.0.0
 
-# LLM（原生 OpenAI client，不使用 LangChain）
+# LLM（官方 openai SDK，不使用 LangChain）
 openai>=1.0.0
 python-dotenv>=1.0.0
 
+# 聊天解析 / 歌词校验
+jieba>=0.42.1
+pypinyin>=0.50.0
+
 # 音频 / 唱歌
-edge-tts>=6.1.0
 mido>=1.3.0
-pretty_midi>=0.2.10
-pydub>=0.25.1
+pretty_midi>=0.2.11
 numpy>=1.24.0
+scipy>=1.10.0
+edge-tts>=6.1.0   # 可选：speech 朗读对照模式
+pydub>=0.25.1     # 可选：读取 mp3 等格式
+
+# 测试
+pytest>=7.0.0
+pytest-asyncio>=0.21.0

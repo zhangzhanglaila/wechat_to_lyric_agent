@@ -11,7 +11,6 @@ Lyric Prompt Engine - 高质量歌词 / 诗歌生成
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from collections import Counter
@@ -450,10 +449,10 @@ def _rhyme_of(char: str) -> str:
 
 def check_rhyme(lines: List[str]) -> Tuple[bool, float]:
     """检查偶数行是否押韵。返回 (是否合格, 押韵率)。"""
-    even_lines = [l for i, l in enumerate(lines) if i % 2 == 1]
+    even_lines = [x for i, x in enumerate(lines) if i % 2 == 1]
     if len(even_lines) < 2:
         return True, 1.0
-    groups = [_normalize_rhyme(_rhyme_of(_line_final(l))) for l in even_lines]
+    groups = [_normalize_rhyme(_rhyme_of(_line_final(x))) for x in even_lines]
     groups = [g for g in groups if g]
     if len(groups) < 2:
         return True, 1.0
@@ -512,7 +511,7 @@ def validate_payload(
     if len(all_lines) < 6:
         issues.append(f"总行数太少（只有 {len(all_lines)} 行），至少需要 6 行")
 
-    bad_len = [l for l in all_lines if len(l) < 4 or len(l) > 20]
+    bad_len = [x for x in all_lines if len(x) < 4 or len(x) > 20]
     if bad_len:
         issues.append(f"有 {len(bad_len)} 行字数不在 4-20 字范围内，例如「{bad_len[0][:24]}」")
 
@@ -680,7 +679,7 @@ def _fallback_payload(
     lines = [_clean_line(x) for x in _strip_code_fence(raw).splitlines()]
     lines = [x for x in lines if x and not x.startswith("{") and not x.startswith('"')]
     if not lines:
-        lines = [f"你说的每一句我都记得"]
+        lines = ["你说的每一句我都记得"]
     return {
         "title": _fallback_title(summary, text),
         "style": style or ("modern" if mode == "poem" else "douyin_sad"),
@@ -836,7 +835,7 @@ def evaluate_quality(
 
     # line length
     if all_lines:
-        ok = sum(1 for l in all_lines if 4 <= len(l) <= 20)
+        ok = sum(1 for x in all_lines if 4 <= len(x) <= 20)
         details["line_length"] = round(ok / len(all_lines), 2)
     else:
         details["line_length"] = 0.0

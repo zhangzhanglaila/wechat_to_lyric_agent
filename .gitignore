@@ -17,6 +17,8 @@ build/
 .venv/
 venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Frontend
 node_modules/
@@ -27,10 +29,13 @@ frontend/dist/
 output/
 temp_audio/
 temp_song/
+assets/soundfonts/*
+!assets/soundfonts/.gitkeep
 *.mp3
 *.wav
 *.mid
 *.log
+*.download
 
 # Local test scratch files
 result.txt
@@ -42,7 +47,5 @@ last_audio_url.txt
 # Editor swap
 *.swp
 *.swo
-
-# OS
 .DS_Store
 Thumbs.db

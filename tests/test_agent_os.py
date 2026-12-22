@@ -9,10 +9,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent_os.legacy import (
-    Task, TaskPriority, TaskStatus,
-    StateSnapshot, StateSnapshotBuilder, ExecutionGate, GateDecision,
-    TaskSnapshot, WorkerSnapshot, QueueSnapshot, CostModelSnapshot,
-    LogicalClock, AdaptiveCostTracker
+    StateSnapshot, ExecutionGate, GateDecision,
+    TaskSnapshot, WorkerSnapshot, QueueSnapshot, CostModelSnapshot
 )
 
 

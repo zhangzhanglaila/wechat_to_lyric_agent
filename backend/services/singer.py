@@ -12,7 +12,6 @@ Singer Service - 歌词 → 歌曲生成编排
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import tempfile
@@ -219,7 +218,6 @@ async def stream_sing_async(req) -> AsyncIterator[Dict[str, Any]]:
         elif mode == "instrumental" or vocal_path is None:
             # 伴奏单独输出（重新母带）
             inst_audio = await asyncio.to_thread(AudioMixer._load, instrumental_path)
-            import numpy as np
 
             mastered = AudioMixer.master(inst_audio)
             from agent_os.audio_engine import save_wav
