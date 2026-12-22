@@ -197,7 +197,17 @@ async def _main(args: argparse.Namespace) -> None:
             print("未生成音频文件", file=sys.stderr)
 
 
+def _force_utf8_stdio() -> None:
+    """Windows 管道/重定向下默认可能是 GBK，这里统一成 UTF-8 避免 JSON 输出乱码。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> None:
+    _force_utf8_stdio()
     args = build_parser().parse_args()
     try:
         asyncio.run(_main(args))
