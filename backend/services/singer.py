@@ -20,6 +20,7 @@ import uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from backend.config import get_settings
+from backend.services.music_providers import resolve_provider_name
 from agent_os.audio_engine import (
     AudioMixer,
     MidiSynthesizer,
@@ -104,9 +105,57 @@ async def stream_sing_async(req) -> AsyncIterator[Dict[str, Any]]:
             return
 
         style_key = req.style or "heartbreak"
+        mode_raw = getattr(req, "mode", "full") or "full"
         music_style = resolve_music_style(style_key, getattr(req, "tempo", 0) or 0)
         emotion = _detect_emotion(lyrics_raw)
         sections = parse_lyrics_sections(lyrics_raw)
+
+        # ===== 可插拔音乐服务（配置 MUSIC_PROVIDER=http 时优先尝试，失败回退 local） =====
+        provider_name = resolve_provider_name()
+        used_provider = "local"
+        if provider_name == "http":
+            from backend.services.music_providers import MusicProviderError, get_http_provider
+
+            provider = get_http_provider()
+            if provider.configured() and mode_raw not in ("instrumental", "vocal_only"):
+                yield emit("provider", "尝试外部音乐服务生成...", {"provider": "http"})
+                try:
+                    result = await provider.generate(
+                        lyrics=lyrics_raw,
+                        style=style_key,
+                        mode=getattr(req, "mode", "full") or "full",
+                        tempo=getattr(req, "tempo", 0) or 0,
+                        output_dir=output_dir,
+                        request_id=request_id,
+                    )
+                    yield emit("provider", "外部音乐服务生成完成", {
+                        "provider": "http",
+                        "filename": result["filename"],
+                        "format": result.get("format", ""),
+                    })
+                    yield emit("final", "歌曲生成完成（外部音乐服务）", {
+                        "audio_url": f"/api/sing/audio/{result['filename']}",
+                        "audio_path": result["audio_path"],
+                        "mp3_url": f"/api/sing/audio/{result['filename']}" if result.get("format") == "mp3" else "",
+                        "filename": result["filename"],
+                        "format": result.get("format", "mp3"),
+                        "duration": round(float(result.get("duration") or 0), 1),
+                        "melody_key": "",
+                        "bpm": music_style.bpm,
+                        "note_count": 0,
+                        "vocal_segments": 1,
+                        "vocal_mode": "external",
+                        "mode": getattr(req, "mode", "full") or "full",
+                        "style": music_style.name,
+                        "emotion": emotion,
+                        "provider": "http",
+                        "request_id": request_id,
+                    })
+                    return
+                except MusicProviderError as e:
+                    logger.warning("external music provider failed: %s", e)
+                    yield emit("provider", f"外部音乐服务不可用（{e}），回退本地引擎")
+
         yield emit(
             "parse",
             f"风格：{music_style.name}，情绪：{emotion}，BPM：{music_style.bpm}，段数：{len(sections)}",
@@ -263,6 +312,7 @@ async def stream_sing_async(req) -> AsyncIterator[Dict[str, Any]]:
                 "mode": mode,
                 "style": music_style.name,
                 "emotion": emotion,
+                "provider": used_provider,
                 "request_id": request_id,
             },
         )
