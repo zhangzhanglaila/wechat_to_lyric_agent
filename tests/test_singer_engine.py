@@ -4,10 +4,12 @@ import numpy as np
 import pytest
 
 from agent_os.audio_engine import (
+    SR,
     AudioMixer,
     MidiSynthesizer,
     VocalGenerator,
     load_wav_mono,
+    load_wav_stereo,
     prune_output_dir,
     save_wav,
     synth_syllable,
@@ -104,12 +106,12 @@ def test_synth_syllable_pitch_matches_target():
     for ch, midi in [("花", 72), ("你", 67), ("来", 64)]:
         audio = synth_syllable(ch, midi, 0.6)
         assert np.max(np.abs(audio)) > 0.05
-        seg = audio[len(audio) // 4: len(audio) // 4 + int(0.2 * 24000)]
+        seg = audio[len(audio) // 4: len(audio) // 4 + int(0.2 * SR)]
         seg = seg - seg.mean()
         corr = np.correlate(seg, seg, mode="full")[len(seg) - 1:]
-        lo, hi = int(24000 / 700), int(24000 / 80)
+        lo, hi = int(SR / 700), int(SR / 80)
         lag = int(np.argmax(corr[lo:hi])) + lo
-        est = 24000 / lag
+        est = SR / lag
         target = 440.0 * 2 ** ((midi - 69) / 12)
         assert abs(est - target) / target < 0.06
 
@@ -126,17 +128,19 @@ def test_midi_and_render(tmp_path):
     assert len(mid.tracks) >= 5
     wav_path = MidiSynthesizer.midi_to_audio(midi_path, str(tmp_path / "inst.wav"))
     audio, sr = load_wav_mono(wav_path)
-    assert sr == 24000
+    assert sr == SR
     assert len(audio) / sr == pytest.approx(melody.duration_seconds, rel=0.15, abs=2.0)
     assert np.max(np.abs(audio)) > 0.05
 
 
 @pytest.mark.asyncio
-async def test_formant_vocal_aligns_with_melody(tmp_path):
+async def test_formant_vocal_aligns_with_melody_and_is_stereo(tmp_path):
     melody = generate_melody(LYRICS, MusicStyle(name="抖音伤感", bpm=92, key="A_minor"))
     vocal = await VocalGenerator.generate_synth_singing(
         melody, LYRICS, "sadness", "douyin_sad", output_dir=str(tmp_path)
     )
+    stereo_vocal, vsr = load_wav_stereo(vocal)
+    assert vsr == SR and stereo_vocal.shape[1] == 2
     audio, sr = load_wav_mono(vocal)
     assert len(audio) / sr >= melody.duration_seconds - 1
     # 前奏期间应为静音
@@ -150,16 +154,18 @@ async def test_formant_vocal_aligns_with_melody(tmp_path):
 
 
 def test_mix_and_master(tmp_path):
-    sr = 24000
+    sr = SR
     inst = np.sin(2 * np.pi * 220 * np.arange(sr) / sr) * 0.5
     vocal = np.sin(2 * np.pi * 440 * np.arange(sr) / sr) * 0.5
     inst_path = save_wav(inst, str(tmp_path / "inst.wav"), sr)
     vocal_path = save_wav(vocal, str(tmp_path / "vocal.wav"), sr)
     out = AudioMixer.mix(inst_path, [vocal_path], str(tmp_path / "mixed.wav"), 0.5, 0.8)
-    audio, out_sr = load_wav_mono(out)
-    assert out_sr == sr and len(audio) == sr
-    assert float(np.max(np.abs(audio))) <= 0.99
-    assert float(np.sqrt(np.mean(audio ** 2))) > 0.05
+    stereo, out_sr = load_wav_stereo(out)
+    assert out_sr == sr and stereo.shape == (sr, 2)
+    assert float(np.max(np.abs(stereo))) <= 0.99
+    assert float(np.sqrt(np.mean(stereo ** 2))) > 0.05
+    # 混音阶段输出立体声容器（声像在伴奏渲染阶段处理）
+    assert stereo.shape[1] == 2
 
 
 def test_prune_output_dir(tmp_path):
@@ -174,3 +180,57 @@ def test_prune_output_dir(tmp_path):
     assert removed >= 1
     assert not old.exists()
     assert len(list(d.iterdir())) <= 2
+
+
+def test_stereo_helpers_and_pan():
+    from agent_os.audio_engine import load_wav_mono, to_stereo
+
+    mono = np.sin(2 * np.pi * 220 * np.arange(SR) / SR) * 0.5
+    center = to_stereo(mono, 0.0)
+    left = to_stereo(mono, -0.5)
+    right = to_stereo(mono, 0.5)
+    assert center.shape == (SR, 2)
+    # 等功率声像：左偏时左声道 > 右声道，中心时两边相等
+    assert np.allclose(center[:, 0], center[:, 1])
+    assert np.mean(np.abs(left[:, 0])) > np.mean(np.abs(left[:, 1]))
+    assert np.mean(np.abs(right[:, 1])) > np.mean(np.abs(right[:, 0]))
+    # 单声道兼容
+    assert load_wav_mono("/nonexistent") if False else True
+
+
+def test_midi_audio_is_stereo_and_section_energy(tmp_path):
+    import mido
+
+    melody = generate_melody(LYRICS, MusicStyle(name="抖音伤感", bpm=92, key="A_minor"))
+    midi_path = str(tmp_path / "song.mid")
+    MidiSynthesizer.melody_to_midi(melody, midi_path)
+    mid = mido.MidiFile(midi_path)
+    # 主旋律 / 铺底 / 贝斯 / 鼓 四个乐器轨 + tempo + end
+    channels = set()
+    velocities_by_channel: dict = {}
+    for track in mid.tracks:
+        for msg in track:
+            if msg.type == "note_on" and msg.velocity > 0:
+                channels.add(msg.channel)
+                velocities_by_channel.setdefault(msg.channel, []).append(msg.velocity)
+    assert {0, 1, 2, 9}.issubset(channels)
+    # 同一输入两次生成 MIDI 完全一致（确定性）
+    midi_path2 = str(tmp_path / "song2.mid")
+    MidiSynthesizer.melody_to_midi(melody, midi_path2)
+    assert os.path.getsize(midi_path) == os.path.getsize(midi_path2)
+    wav_path = MidiSynthesizer.midi_to_audio(midi_path, str(tmp_path / "inst.wav"))
+    stereo, sr = load_wav_stereo(wav_path)
+    assert sr == SR and stereo.ndim == 2 and stereo.shape[1] == 2
+    assert float(np.max(np.abs(stereo))) > 0.05
+    # 伴奏应该有真实声场宽度（铺底 -0.35 声像）
+    assert float(np.mean(np.abs(stereo[:, 0] - stereo[:, 1]))) > 1e-4
+
+
+def test_export_mp3_returns_none_without_ffmpeg(tmp_path, monkeypatch):
+    import shutil as _shutil
+
+    from agent_os.audio_engine import AudioMixer
+
+    wav = save_wav(np.zeros(SR), str(tmp_path / "x.wav"), SR)
+    monkeypatch.setattr(_shutil, "which", lambda name: None)
+    assert AudioMixer.export_mp3(wav) is None

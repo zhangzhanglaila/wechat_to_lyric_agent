@@ -65,8 +65,8 @@ STYLE_TTS_PARAMS = {
     "default": {"rate": "+10%"},
 }
 
-# 默认采样率
-SR = 24000
+# 默认采样率（44.1kHz 立体声）
+SR = 44100
 
 
 def _ensure_output_dir() -> None:
@@ -77,23 +77,26 @@ def _ensure_output_dir() -> None:
 
 
 def save_wav(audio: np.ndarray, path: str, sample_rate: int = SR) -> str:
-    """保存单声道 float 数组为 16-bit WAV。"""
+    """保存 float 数组为 16-bit WAV。支持一维（单声道）或 (N, 2) 立体声。"""
     audio = np.asarray(audio, dtype=np.float64)
+    if audio.ndim == 1:
+        audio = audio[:, None]
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak > 1.0:
         audio = audio / peak
     pcm = np.clip(audio * 32767.0, -32768, 32767).astype(np.int16)
+    channels = pcm.shape[1]
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with wave.open(path, "w") as wf:
-        wf.setnchannels(1)
+        wf.setnchannels(channels)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(pcm.tobytes())
     return path
 
 
-def load_wav_mono(path: str) -> Tuple[np.ndarray, int]:
-    """读取 WAV 为 mono float64。"""
+def load_wav_stereo(path: str) -> Tuple[np.ndarray, int]:
+    """读取 WAV 为 (N, 2) float64 立体声（单声道文件自动复制到左右声道）。"""
     with wave.open(path, "rb") as wf:
         channels = wf.getnchannels()
         width = wf.getsampwidth()
@@ -102,14 +105,45 @@ def load_wav_mono(path: str) -> Tuple[np.ndarray, int]:
     if width != 2:
         raise ValueError("仅支持 16-bit WAV")
     data = np.frombuffer(frames, dtype=np.int16).astype(np.float64) / 32768.0
-    if channels > 1:
-        data = data.reshape(-1, channels).mean(axis=1)
+    if channels == 1:
+        data = data.reshape(-1, 1)
+        data = np.repeat(data, 2, axis=1)
+    elif channels == 2:
+        data = data.reshape(-1, 2)
+    else:
+        data = data.reshape(-1, channels)
+        mono = data.mean(axis=1, keepdims=True)
+        data = np.repeat(mono, 2, axis=1)
     return data, sr
+
+
+def load_wav_mono(path: str) -> Tuple[np.ndarray, int]:
+    """读取 WAV 为 mono float64（兼容旧接口）。"""
+    data, sr = load_wav_stereo(path)
+    return data.mean(axis=1), sr
+
+
+def to_stereo(audio: np.ndarray, pan: float = 0.0) -> np.ndarray:
+    """一维或 (N, 2) 音频转成立体声；pan 为 -1(左) ~ +1(右)，等功率声像。"""
+    audio = np.asarray(audio, dtype=np.float64)
+    if audio.ndim == 2 and audio.shape[1] == 2:
+        return audio
+    mono = audio.reshape(-1, audio.shape[-1]) if audio.ndim == 2 else audio
+    if mono.ndim == 2:
+        mono = mono.mean(axis=1)
+    angle = (max(-1.0, min(1.0, pan)) + 1.0) * math.pi / 4.0
+    left = mono * math.cos(angle) * math.sqrt(2.0) * 0.70710678
+    right = mono * math.sin(angle) * math.sqrt(2.0) * 0.70710678
+    return np.stack([left, right], axis=1)
 
 
 def resample_linear(audio: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
     if src_sr == dst_sr or audio.size == 0:
         return audio
+    if audio.ndim == 2:
+        return np.stack(
+            [resample_linear(audio[:, ch], src_sr, dst_sr) for ch in range(audio.shape[1])], axis=1
+        )
     new_len = max(1, int(round(len(audio) * dst_sr / src_sr)))
     x_old = np.linspace(0, 1, len(audio), endpoint=False)
     x_new = np.linspace(0, 1, new_len, endpoint=False)
@@ -120,7 +154,34 @@ def resample_linear(audio: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
 
 
 class MidiSynthesizer:
-    """旋律 + 和弦 + 贝斯 + 鼓 → MIDI → 音频"""
+    """旋律 + 和弦 + 贝斯 + 鼓 → MIDI → 立体声音频
+
+    - 段落能量：intro 轻 / verse 中 / pre_hook 渐强 / chorus 满 / outro 收
+    - 编曲声像：主旋律居中、铺底左右展开(-0.35)、贝斯居中、鼓组居中
+    - 渲染：FluidSynth(立体声) → pretty_midi 分轨渲染(含 numpy 鼓组) → numpy 回退
+    """
+
+    # 段落能量系数
+    ENERGY = {
+        "intro": 0.55,
+        "verse": 0.72,
+        "pre_hook": 0.85,
+        "chorus": 1.0,
+        "hook": 1.0,
+        "bridge": 0.62,
+        "outro": 0.42,
+    }
+
+    @staticmethod
+    def _section_at(melody: MelodySpec, beat: float) -> str:
+        if beat < melody.prelude_beats - 0.01:
+            return "intro"
+        if beat >= melody.total_beats - melody.outro_beats - 0.01:
+            return "outro"
+        for sec in getattr(melody, "sections", []) or []:
+            if sec.get("start_beat", 0) - 0.01 <= beat < sec.get("end_beat", 0) - 0.01:
+                return sec.get("type", "verse")
+        return "verse"
 
     @staticmethod
     def melody_to_midi(melody: MelodySpec, output_path: str) -> str:
@@ -132,12 +193,10 @@ class MidiSynthesizer:
         def beat_to_tick(beat: float) -> int:
             return max(0, int(round(beat * tpb)))
 
-        # --- 使用 helper 在绝对时间轴上构建事件再排序 ---
         def build_track(program: Optional[int], channel: int, events: List[Tuple[float, str, int, int]]) -> mido.MidiTrack:
             track = mido.MidiTrack()
             if program is not None:
                 track.append(mido.Message("program_change", program=program, channel=channel, time=0))
-            # events: (beat, "on"/"off", note, velocity)
             events = sorted(events, key=lambda e: (e[0], 0 if e[1] == "off" else 1))
             last_tick = 0
             for beat, kind, note, vel in events:
@@ -145,18 +204,17 @@ class MidiSynthesizer:
                 delta = max(0, tick - last_tick)
                 last_tick = tick
                 if kind == "on":
-                    track.append(mido.Message("note_on", note=note, velocity=vel, channel=channel, time=delta))
+                    track.append(mido.Message("note_on", note=note, velocity=max(1, min(127, int(vel))), channel=channel, time=delta))
                 else:
                     track.append(mido.Message("note_off", note=note, velocity=0, channel=channel, time=delta))
             return track
 
-        # tempo track
         tempo_track = mido.MidiTrack()
         tempo_track.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(melody.bpm), time=0))
         tempo_track.append(mido.MetaMessage("time_signature", numerator=4, denominator=4, time=0))
         mid.tracks.append(tempo_track)
 
-        # --- 主旋律 ---
+        # --- 主旋律（力度随段落能量变化）---
         lead_events: List[Tuple[float, str, int, int]] = []
         for n in melody.notes:
             if n.is_rest:
@@ -164,14 +222,15 @@ class MidiSynthesizer:
             midi_num = n.midi or pitch_to_midi(n.pitch)
             if midi_num <= 0:
                 continue
-            vel = 100 if n.section in ("chorus", "hook") else 86
+            energy = MidiSynthesizer.ENERGY.get(n.section, 0.75)
+            vel = 78 + 30 * energy
             start = n.start_beat
             end = start + n.duration * 0.92
             lead_events.append((start, "on", midi_num, vel))
             lead_events.append((end, "off", midi_num, 0))
-        mid.tracks.append(build_track(program=0, channel=0, events=lead_events))  # 钢琴主音
+        mid.tracks.append(build_track(program=0, channel=0, events=lead_events))
 
-        # --- 和弦铺底（每小节一个三和弦，前奏/尾奏也覆盖）---
+        # --- 和弦铺底 ---
         chord_prog = CHORD_PROGRESSIONS.get(melody.key, CHORD_PROGRESSIONS["C_major"])
         total_beats = melody.total_beats or max((n.start_beat + n.duration for n in melody.notes), default=8.0)
         pad_events: List[Tuple[float, str, int, int]] = []
@@ -180,51 +239,96 @@ class MidiSynthesizer:
             triad = chord_prog[bar % len(chord_prog)]
             bar_start = bar * 4.0
             bar_len = min(4.0, total_beats - bar_start)
-            for k, note in enumerate(triad):
-                # 铺底音区放低一点
-                pad_events.append((bar_start, "on", note - 12 if note - 12 >= 36 else note, 52))
-                pad_events.append((bar_start + bar_len * 0.96, "off", note - 12 if note - 12 >= 36 else note, 0))
-        mid.tracks.append(build_track(program=89, channel=1, events=pad_events))  # Warm Pad
+            energy = MidiSynthesizer.ENERGY.get(MidiSynthesizer._section_at(melody, bar_start), 0.75)
+            pad_vel = 40 + 24 * energy
+            for note in triad:
+                note = note - 12 if note - 12 >= 36 else note
+                pad_events.append((bar_start, "on", note, pad_vel))
+                pad_events.append((bar_start + bar_len * 0.96, "off", note, 0))
+        mid.tracks.append(build_track(program=89, channel=1, events=pad_events))
 
-        # --- 贝斯（每小节根音 + 五音交替）---
+        # --- 贝斯 ---
         bass_events: List[Tuple[float, str, int, int]] = []
         for bar in range(bars):
             triad = chord_prog[bar % len(chord_prog)]
             root = triad[0] - 24
-            fifth = (triad[2] - 24)
+            fifth = triad[2] - 24
             while root < 28:
                 root += 12
             while fifth < 28:
                 fifth += 12
             bar_start = bar * 4.0
             bar_len = min(4.0, total_beats - bar_start)
-            bass_events.append((bar_start, "on", root, 70))
+            energy = MidiSynthesizer.ENERGY.get(MidiSynthesizer._section_at(melody, bar_start), 0.75)
+            bass_vel = 52 + 28 * energy
+            bass_events.append((bar_start, "on", root, bass_vel))
             bass_events.append((bar_start + bar_len * 0.45, "off", root, 0))
-            bass_events.append((bar_start + bar_len * 0.5, "on", fifth, 60))
+            bass_events.append((bar_start + bar_len * 0.5, "on", fifth, bass_vel - 8))
             bass_events.append((bar_start + bar_len * 0.95, "off", fifth, 0))
-        mid.tracks.append(build_track(program=33, channel=2, events=bass_events))  # Finger Bass
+        mid.tracks.append(build_track(program=33, channel=2, events=bass_events))
 
-        # --- 轻鼓点（仅中段，前奏后进入）---
+        # --- 鼓组（按段落能量编排）---
         drum_events: List[Tuple[float, str, int, int]] = []
+        last_chorus_bar = max(
+            (bar for bar in range(bars)
+             if MidiSynthesizer._section_at(melody, bar * 4.0) == "chorus"),
+            default=-1,
+        )
         for bar in range(bars):
             bar_start = bar * 4.0
-            if bar_start < melody.prelude_beats - 0.01:
-                continue  # 前奏不打鼓
             if bar_start + 4.0 > total_beats - melody.outro_beats + 0.01:
                 continue  # 尾奏不打鼓
-            hits = [(0.0, 0.0, 36, 80), (1.0, 0.0, 38, 64), (2.0, 0.0, 36, 76), (3.0, 0.0, 38, 64)]
-            for offset, _, note, vel in hits:
-                drum_events.append((bar_start + offset, "on", note, vel))
-                drum_events.append((bar_start + offset + 0.1, "off", note, 0))
-            for h in (0.5, 1.5, 2.5, 3.5):
-                drum_events.append((bar_start + h, "on", 42, 36))
-                drum_events.append((bar_start + h + 0.05, "off", 42, 0))
+            sec = MidiSynthesizer._section_at(melody, bar_start)
+            energy = MidiSynthesizer.ENERGY.get(sec, 0.75)
+            if sec == "intro":
+                # 前奏：仅弱拍踩镲，建立律动
+                for h in (1.0, 3.0):
+                    drum_events.append((bar_start + h, "on", 42, 28))
+                    drum_events.append((bar_start + h + 0.05, "off", 42, 0))
+                continue
+            if sec == "pre_hook":
+                # 预副歌：底鼓渐强，引导进入副歌
+                step = 4.0 / 8.0
+                for k in range(8):
+                    vel = 38 + k * 5
+                    drum_events.append((bar_start + k * step, "on", 36, vel))
+                    drum_events.append((bar_start + k * step + 0.08, "off", 36, 0))
+                continue
+
+            # verse / chorus / bridge
+            kick_vel = 78 + 18 * energy
+            snare_vel = 54 + 22 * energy
+            hat_vel = 30 + 16 * energy
+            is_chorus = sec in ("chorus", "hook")
+            # 底鼓
+            kick_beats = (0.0, 2.0) + ((2.5,) if is_chorus else ())
+            for b in kick_beats:
+                drum_events.append((bar_start + b, "on", 36, kick_vel))
+                drum_events.append((bar_start + b + 0.1, "off", 36, 0))
+            # 军鼓
+            snare_beats = (1.0, 3.0) if not is_chorus else (1.0, 3.0)
+            for b in snare_beats:
+                drum_events.append((bar_start + b, "on", 38, snare_vel))
+                drum_events.append((bar_start + b + 0.1, "off", 38, 0))
+            # 踩镲
+            hat_div = 0.5 if is_chorus else 1.0
+            for k in range(int(4.0 / hat_div)):
+                b = k * hat_div
+                if is_chorus and k % 2 == 1:
+                    drum_events.append((bar_start + b, "on", 46, hat_vel))  # 开镲
+                    drum_events.append((bar_start + b + 0.12, "off", 46, 0))
+                else:
+                    drum_events.append((bar_start + b, "on", 42, hat_vel))
+                    drum_events.append((bar_start + b + 0.05, "off", 42, 0))
+            # 副歌每 4 小节加一个过门
+            if is_chorus and (bar - last_chorus_bar) % 4 == 0:
+                for k, offset in enumerate((3.25, 3.5, 3.75)):
+                    drum_events.append((bar_start + offset, "on", 38, 60 + k * 12))
+                    drum_events.append((bar_start + offset + 0.06, "off", 38, 0))
         mid.tracks.append(build_track(program=None, channel=9, events=drum_events))
 
-        # 结束标记
-        end_beat = total_beats
         end_track = mido.MidiTrack()
-        end_track.append(mido.MetaMessage("end_of_track", time=beat_to_tick(end_beat)))
+        end_track.append(mido.MetaMessage("end_of_track", time=beat_to_tick(total_beats)))
         mid.tracks.append(end_track)
 
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
@@ -233,7 +337,7 @@ class MidiSynthesizer:
 
     @staticmethod
     def midi_to_audio(midi_path: str, output_path: str, soundfont: str = "") -> str:
-        """MIDI 转音频：FluidSynth+Soundfont → pretty_midi 合成 → numpy 波形回退。"""
+        """MIDI 转音频：FluidSynth+Soundfont → pretty_midi 分轨合成 → numpy 波形回退。"""
         sf_path = soundfont or os.getenv("SOUNDFONT_PATH", DEFAULT_SOUNDFONT_PATH)
         try:
             return MidiSynthesizer._synth_with_fluidsynth(midi_path, output_path, sf_path)
@@ -253,25 +357,109 @@ class MidiSynthesizer:
             raise FileNotFoundError(f"Soundfont not found: {soundfont}")
         midi = pretty_midi.PrettyMIDI(midi_path)
         audio = midi.fluidsynth(fs=SR, sf2_path=soundfont)
+        if audio.size == 0:
+            raise ValueError("fluidsynth produced empty audio")
+        audio = np.asarray(audio, dtype=np.float64)
+        if audio.ndim == 1:
+            audio = to_stereo(audio, 0.0)
         wav_path = os.path.splitext(output_path)[0] + ".wav"
         save_wav(audio, wav_path, SR)
         return wav_path
+
+    @staticmethod
+    def _render_drum_note(note: int, velocity: int) -> np.ndarray:
+        """用 numpy 合成单个鼓音色（pretty_midi 自带 synth 会跳过鼓轨）。"""
+        vel = velocity / 127.0
+        if note == 36:  # kick：正弦扫频
+            dur = 0.18
+            t = np.arange(int(dur * SR)) / SR
+            freq = 120 * np.exp(-t * 28) + 45
+            wave_ = np.sin(2 * np.pi * np.cumsum(freq) / SR) * np.exp(-t * 16)
+            return wave_ * vel * 1.0
+        if note in (38, 40):  # snare：噪声 + 低频体
+            dur = 0.16
+            t = np.arange(int(dur * SR)) / SR
+            rng = np.random.default_rng(7 + note)
+            noise = rng.standard_normal(len(t)) * np.exp(-t * 36)
+            body = np.sin(2 * np.pi * 185 * t) * np.exp(-t * 30)
+            return (noise * 0.55 + body * 0.45) * vel * 0.6
+        if note in (42, 44, 46):  # hat：高通噪声
+            dur = 0.06 if note != 46 else 0.16
+            t = np.arange(int(dur * SR)) / SR
+            rng = np.random.default_rng(11 + note)
+            noise = rng.standard_normal(len(t))
+            noise = np.diff(noise, prepend=0.0)
+            return noise * np.exp(-t * (70 if note != 46 else 20)) * vel * 0.32
+        return np.zeros(int(0.02 * SR))
+
+    @staticmethod
+    def _render_drums_track(inst) -> np.ndarray:
+        """把 pretty_midi 鼓轨音符渲染成立体声 numpy 信号。"""
+        if not inst.notes:
+            return np.zeros((0, 2))
+        end_time = max(n.end for n in inst.notes) + 0.5
+        buf = np.zeros(int(end_time * SR) + SR // 10)
+        for note in inst.notes:
+            hit = MidiSynthesizer._render_drum_note(note.pitch, note.velocity)
+            start = int(note.start * SR)
+            end = min(len(buf), start + len(hit))
+            if start < len(buf) and end > start:
+                buf[start:end] += hit[: end - start]
+        return to_stereo(buf, 0.0)
 
     @staticmethod
     def _synth_with_pretty_midi(midi_path: str, output_path: str) -> str:
         import pretty_midi
 
-        midi = pretty_midi.PrettyMIDI(midi_path)
-        audio = midi.synthesize(fs=SR)
-        if audio.size == 0:
+        pm = pretty_midi.PrettyMIDI(midi_path)
+        tracks: List[np.ndarray] = []
+        pans = {"lead": 0.0, "pad": -0.35, "bass": 0.0, "drums": 0.0}
+        gains = {"lead": 0.42, "pad": 0.22, "bass": 0.30, "drums": 0.55}
+
+        for inst in pm.instruments:
+            if inst.is_drum or not inst.notes:
+                if inst.is_drum:
+                    raw = MidiSynthesizer._render_drums_track(inst)
+                    if raw.size:
+                        tracks.append(MidiSynthesizer._normalize_track(raw, gains["drums"], to_stereo(raw, pans["drums"])))
+                continue
+            prog = inst.program
+            if prog == 33:
+                role, pan, gain = "bass", 0.0, gains["bass"]
+            elif prog == 89:
+                role, pan, gain = "pad", pans["pad"], gains["pad"]
+            else:
+                role, pan, gain = "lead", pans["lead"], gains["lead"]
+            mono = inst.synthesize(fs=SR)
+            if mono.size == 0 or not np.any(mono):
+                continue
+            stereo = to_stereo(mono, pan)
+            tracks.append(MidiSynthesizer._normalize_track(stereo, gain, stereo))
+
+        if not tracks:
             raise ValueError("pretty_midi produced empty audio")
+        length = max(t.shape[0] for t in tracks)
+        mix = np.zeros((length, 2))
+        for t in tracks:
+            mix[: t.shape[0]] += t
+        mix = AudioMixer.master(mix)
         wav_path = os.path.splitext(output_path)[0] + ".wav"
-        save_wav(audio, wav_path, SR)
+        save_wav(mix, wav_path, SR)
         return wav_path
 
     @staticmethod
+    def _normalize_track(stereo: np.ndarray, gain: float, fallback: np.ndarray) -> np.ndarray:
+        stereo = np.asarray(stereo, dtype=np.float64)
+        if stereo.size == 0:
+            return fallback
+        peak = float(np.max(np.abs(stereo)))
+        if peak <= 1e-9:
+            return stereo
+        return stereo / peak * gain
+
+    @staticmethod
     def _synth_with_numpy(midi_path: str, output_path: str) -> str:
-        """纯 numpy 合成（多谐波 + ADSR），总能工作。"""
+        """纯 numpy 合成（主旋律/和弦/贝斯多谐波 + 鼓组），总能工作。"""
         import mido
 
         mid = mido.MidiFile(midi_path)
@@ -284,25 +472,31 @@ class MidiSynthesizer:
                 if msg.type == "set_tempo":
                     tempo = msg.tempo
                 elif msg.type == "note_on" and msg.velocity > 0:
-                    events.append((t, "on", msg.note, msg.velocity))
+                    events.append((t, "on", msg.note, msg.velocity, msg.channel))
                 elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
-                    events.append((t, "off", msg.note, 0))
+                    events.append((t, "off", msg.note, 0, msg.channel))
         events.sort(key=lambda e: e[0])
         total_time = max((e[0] for e in events), default=1.0) + 0.5
-        audio = np.zeros(int(total_time * SR) + SR // 10, dtype=np.float64)
-        active: Dict[int, Tuple[int, int]] = {}
-        for t, kind, note, vel in events:
+        buf = np.zeros(int(total_time * SR) + SR // 10, dtype=np.float64)
+        active: Dict[int, Tuple[int, int, int]] = {}
+        for t, kind, note, vel, channel in events:
             idx = int(t * SR)
             if kind == "on":
-                active[note] = (idx, vel)
+                active[note] = (idx, vel, channel)
             elif note in active:
-                start, velocity = active.pop(note)
-                _render_tone_into(audio, start, idx - start, 440.0 * 2 ** ((note - 69) / 12), velocity / 127.0 * 0.28, harmonics=6)
-        peak = np.max(np.abs(audio)) if audio.size else 0.0
+                start, velocity, ch = active.pop(note)
+                if ch == 9:
+                    hit = MidiSynthesizer._render_drum_note(note, velocity) * 2.0
+                    end = min(len(buf), start + len(hit))
+                    if start < len(buf) and end > start:
+                        buf[start:end] += hit[: end - start]
+                else:
+                    _render_tone_into(buf, start, idx - start, 440.0 * 2 ** ((note - 69) / 12), velocity / 127.0 * 0.28, harmonics=6)
+        peak = np.max(np.abs(buf)) if buf.size else 0.0
         if peak > 0:
-            audio = audio / peak * 0.85
+            buf = buf / peak * 0.85
         wav_path = os.path.splitext(output_path)[0] + ".wav"
-        save_wav(audio, wav_path, SR)
+        save_wav(to_stereo(buf, 0.0), wav_path, SR)
         return wav_path
 
 
@@ -574,7 +768,8 @@ class VocalGenerator:
             buffer = np.tanh(buffer / max(peak, 1e-6) * 1.2) * 0.82
 
         out_path = os.path.join(output_dir, "vocal_synth.wav")
-        save_wav(buffer, out_path, sr)
+        # 人声居中（立体声容器，便于与立体声伴奏直接混合）
+        save_wav(to_stereo(buffer, 0.0), out_path, sr)
         return out_path
 
     @staticmethod
@@ -643,19 +838,25 @@ class VocalGenerator:
 
 
 class AudioMixer:
-    """伴奏 + 人声混音，对齐时间轴，软限幅 + 响度归一。"""
+    """伴奏 + 人声混音（44.1kHz 立体声），对齐时间轴，软限幅 + 响度归一。"""
 
     @staticmethod
     def _load(path: str, sr: int = SR) -> np.ndarray:
+        """加载任意音频为 (N, 2) 立体声 float64。"""
         if path.endswith(".wav"):
-            audio, file_sr = load_wav_mono(path)
+            audio, file_sr = load_wav_stereo(path)
             return resample_linear(audio, file_sr, sr)
         from pydub import AudioSegment
 
         seg = AudioSegment.from_file(path)
         arr = np.array(seg.get_array_of_samples(), dtype=np.float64) / 32768.0
-        if seg.channels > 1:
-            arr = arr.reshape(-1, seg.channels).mean(axis=1)
+        if seg.channels == 1:
+            arr = np.repeat(arr.reshape(-1, 1), 2, axis=1)
+        elif seg.channels == 2:
+            arr = arr.reshape(-1, 2)
+        else:
+            mono = arr.reshape(-1, seg.channels).mean(axis=1, keepdims=True)
+            arr = np.repeat(mono, 2, axis=1)
         return resample_linear(arr, seg.frame_rate, sr)
 
     @staticmethod
@@ -669,21 +870,22 @@ class AudioMixer:
     ) -> str:
         inst = AudioMixer._load(instrumental_path, sr)
         vocals = [AudioMixer._load(p, sr) for p in vocal_paths if p and os.path.exists(p)]
-        vocal = vocals[0] if vocals else np.zeros(0)
+        vocal = vocals[0] if vocals else np.zeros((0, 2))
 
         length = max(len(inst), len(vocal))
-        out = np.zeros(length)
+        out = np.zeros((length, 2))
         out[: len(inst)] += inst * instrumental_volume
         if len(vocal):
+            # 人声略靠中间偏前，保持清晰
             out[: len(vocal)] += vocal * vocal_volume
 
-        # 去除首尾静音过长的尾音，fade in/out
+        # 首尾淡入淡出
         fade_in = min(int(0.05 * sr), length)
         fade_out = min(int(0.4 * sr), length)
         if fade_in > 0:
-            out[:fade_in] *= np.linspace(0, 1, fade_in)
+            out[:fade_in] *= np.linspace(0, 1, fade_in)[:, None]
         if fade_out > 0:
-            out[-fade_out:] *= np.linspace(1, 0, fade_out)
+            out[-fade_out:] *= np.linspace(1, 0, fade_out)[:, None]
 
         out = AudioMixer.master(out)
         wav_path = os.path.splitext(output_path)[0] + ".wav"
@@ -692,14 +894,13 @@ class AudioMixer:
 
     @staticmethod
     def master(audio: np.ndarray, target_rms: float = 0.14) -> np.ndarray:
-        """响度归一 + 软限幅。"""
+        """响度归一 + 软限幅（支持立体声）。"""
         audio = np.asarray(audio, dtype=np.float64)
         if audio.size == 0:
             return audio
         peak0 = float(np.max(np.abs(audio)))
         if peak0 <= 1e-9:
             return audio
-        # 轻度压缩 + 软限幅
         audio = np.tanh(audio / peak0 * 1.6) / 1.6
         rms = float(np.sqrt(np.mean(audio ** 2)))
         if rms > 1e-9:
@@ -719,10 +920,11 @@ class AudioMixer:
         return wav_path
 
     @staticmethod
-    def export_mp3(wav_path: str, bitrate: str = "192k") -> Optional[str]:
-        """用 ffmpeg 导出 MP3（并可选做 loudnorm）。失败返回 None。"""
+    def export_mp3(wav_path: str, bitrate: str = "192k", retries: int = 2) -> Optional[str]:
+        """用 ffmpeg 导出 MP3（loudnorm）。失败自动重试，仍失败返回 None。"""
         import shutil
         import subprocess
+        import time
 
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
@@ -736,18 +938,24 @@ class AudioMixer:
         except Exception:
             pass
         mp3_path = os.path.splitext(wav_path)[0] + ".mp3"
-        try:
-            subprocess.run(
-                [ffmpeg, "-y", "-i", wav_path, "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-b:a", bitrate, mp3_path],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=60,
-            )
-            return mp3_path if os.path.exists(mp3_path) else None
-        except Exception as e:
-            logger.warning("ffmpeg mp3 export failed: %s", e)
-            return None
+        last_error: Optional[Exception] = None
+        for attempt in range(retries + 1):
+            try:
+                subprocess.run(
+                    [ffmpeg, "-y", "-i", wav_path, "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-b:a", bitrate, mp3_path],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=60,
+                )
+                if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 0:
+                    return mp3_path
+            except Exception as e:
+                last_error = e
+                if attempt < retries:
+                    time.sleep(0.4 * (attempt + 1))
+        logger.warning("ffmpeg mp3 export failed after %s attempts: %s", retries + 1, last_error)
+        return None
 
 
 # ==================== Soundfont / 清理 ====================
@@ -769,15 +977,21 @@ def ensure_soundfont() -> str:
     tmp_path = sf_path + ".download"
     try:
         os.makedirs(os.path.dirname(os.path.abspath(sf_path)), exist_ok=True)
-        urllib.request.urlretrieve(SOUNDFONT_URL, tmp_path)
+        with urllib.request.urlopen(SOUNDFONT_URL, timeout=15) as resp, open(tmp_path, "wb") as out:
+            while True:
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
         with open(tmp_path, "rb") as f:
-            if f.read(4) != b"RIFF":
-                logger.warning("Soundfont 下载文件无效，已丢弃")
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-                return ""
+            valid = f.read(4) == b"RIFF"
+        if not valid:
+            logger.warning("Soundfont 下载文件无效（站点可能返回了 HTML 页面），已丢弃")
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            return ""
         os.replace(tmp_path, sf_path)
         return sf_path
     except Exception as e:
