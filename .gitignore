@@ -49,3 +49,7 @@ last_audio_url.txt
 *.swo
 .DS_Store
 Thumbs.db
+
+# Demo audio (small, intentional)
+!examples/demo_output/example_song.mp3
+

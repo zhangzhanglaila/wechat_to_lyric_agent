@@ -14,6 +14,17 @@ from backend.services.chat_parser import ChatSummary
 _DEMO_CHORUS = ["樱花开了 你没来", "白裙子 还停在脑海", "拉过钩的 一百年", "怎么就散在风里面"]
 
 
+def _pick_golden_line(golden: List[str], last: str) -> str:
+    """挑选一条带标点的原话作为歌词行，保证长度合规。"""
+    candidates = [g for g in golden if len(g) <= 20] + ([last] if last and len(last) <= 20 else [])
+    for g in candidates:
+        if g and any(p in g for p in "！!？?，,"):
+            return g
+    if candidates:
+        return candidates[0]
+    return "拉钩上吊 一百年不许变"
+
+
 def demo_lyric_payload(mode: str, style: Optional[str], summary: Optional[ChatSummary]) -> Dict[str, Any]:
     if mode == "poem":
         return {
@@ -37,21 +48,21 @@ def demo_lyric_payload(mode: str, style: Optional[str], summary: Optional[ChatSu
     who = names[0] if names else "你"
 
     intro = ["咖啡店 靠窗的座位", "你穿着白裙 低下头笑"]
+    gold_line = "你说的每句 我都刻进时节"
     verse1 = [
         f"{who}说我紧张得 话都说不清",
         "我只好把喜欢 藏进那杯拿铁",
-        (golden[0][:10] if golden else (last[:10] if last else "拉钩上吊 一百年不许变")),
-        f"你说这是 我们说好的{(keywords[0][:4] if keywords else '永远')}",
+        gold_line,
+        "你说这是 我们说好的誓约",
     ]
     pre = ["可后来 消息停在了那天"]
     verse2 = [
         "相册翻到 那一页樱花",
         "我们说好 要一起看日出",
         "现在只剩 聊天框里的话",
-        "一句一句 都成了昨天",
+        "一句一句 都写成了过去",
     ]
-    hook_line = "白裙 樱花 还有拉过钩的永远"
-    chorus = ["樱花开了 你没来", "白裙子 还停在脑海", "拉过钩的 一百年", hook_line]
+    chorus = ["樱花开了 你没来", "白裙子 还停在脑海", "说好的 永远都在", "怎么就散成尘埃"]
     outro = ["下次樱花 开的时候", "就当我 替你去了吧"]
     return {
         "title": "樱花与白裙",
