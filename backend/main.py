@@ -3,6 +3,7 @@ WeChat2Song / GenWriter Agent - FastAPI Backend
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -67,6 +68,53 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    """请求级日志：方法、路径、状态码、耗时、X-Request-ID。"""
+    import uuid
+
+    incoming = request.headers.get("x-request-id") or ""
+    req_id = incoming[:32] if incoming else uuid.uuid4().hex[:12]
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        elapsed = time.perf_counter() - t0
+        logger.exception(
+            json.dumps(
+                {
+                    "event": "http_request",
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": 500,
+                    "duration_ms": round(elapsed * 1000, 1),
+                },
+                ensure_ascii=False,
+            )
+        )
+        raise
+    elapsed = time.perf_counter() - t0
+    response.headers["X-Request-ID"] = req_id
+    # 静态资源和文档页面不刷屏
+    path = request.url.path
+    if not (path.startswith("/assets/") or path in ("/favicon.ico", "/docs", "/redoc", "/openapi.json")):
+        logger.info(
+            json.dumps(
+                {
+                    "event": "http_request",
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": path,
+                    "status": response.status_code,
+                    "duration_ms": round(elapsed * 1000, 1),
+                },
+                ensure_ascii=False,
+            )
+        )
+    return response
 
 
 @app.exception_handler(Exception)
