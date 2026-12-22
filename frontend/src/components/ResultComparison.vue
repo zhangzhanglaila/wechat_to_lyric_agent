@@ -126,6 +126,9 @@
       <button @click="copyLrc" class="text-xs px-3 py-1.5 rounded-lg border border-border-light hover:border-bilibili-blue transition-colors">
         {{ lrcCopied ? '已复制 LRC ✓' : '复制 LRC' }}
       </button>
+      <button @click="emit('share')" class="text-xs px-3 py-1.5 rounded-lg border border-bilibili-pink/40 text-bilibili-pink hover:bg-bilibili-pink/5 transition-colors">
+        🖼 生成分享卡片
+      </button>
     </div>
   </div>
 </template>
@@ -139,7 +142,7 @@ const props = defineProps({
   rewritingIndex: { type: Number, default: null },
   rewriteError: { type: String, default: '' },
 })
-const emit = defineEmits(['rewrite'])
+const emit = defineEmits(['rewrite', 'share'])
 
 const copied = ref(false)
 const lrcCopied = ref(false)

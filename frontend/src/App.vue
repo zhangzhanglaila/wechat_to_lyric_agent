@@ -222,6 +222,14 @@
           :rewriting-index="rewritingIndex"
           :rewrite-error="rewriteError"
           @rewrite="onRewriteSection"
+          @share="shareCardOpen = true"
+        />
+
+        <ShareCard
+          v-if="shareCardOpen && result"
+          :result="result"
+          :audio-url="audioUrl"
+          @close="shareCardOpen = false"
         />
 
         <LivePipeline v-if="singing || singPipelineSteps.length > 0" :steps="singPipelineSteps" title="Sing Pipeline" />
@@ -279,6 +287,7 @@ import LivePipeline from './components/LivePipeline.vue'
 import ResultComparison from './components/ResultComparison.vue'
 import ChatSummaryCard from './components/ChatSummaryCard.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
+import ShareCard from './components/ShareCard.vue'
 
 const EXAMPLE_CHAT = `小明：亲爱的，新年快乐！
 小红：新年快乐呀～今年是我们在一起的第三年了
@@ -333,6 +342,7 @@ const rewriteError = ref('')
 const HISTORY_KEY = 'w2s_history_v1'
 const HISTORY_LIMIT = 20
 const showHistory = ref(false)
+const shareCardOpen = ref(false)
 const historyItems = ref(loadHistory())
 const errorCode = ref('')
 const singErrorCode = ref('')
