@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from backend.schemas.generate import GenerateRequest, GenerateResponse
+from backend.schemas.generate import ChatParseRequest, GenerateRequest, GenerateResponse
+from backend.services.chat_parser import analyze_chat
 from backend.services.generator import stream_generate_async
 
 router = APIRouter(prefix="/api", tags=["歌词生成"])
@@ -9,24 +10,22 @@ router = APIRouter(prefix="/api", tags=["歌词生成"])
 @router.get("/test_llm")
 async def test_llm():
     """测试 LLM 连通性。"""
-    import time
-    t0 = time.time()
+    from backend.services.llm_client import ping
+
+    ok, message, elapsed = await ping()
+    if ok:
+        return {"status": "success", "elapsed": elapsed, "response": message}
+    return {"status": "error", "elapsed": elapsed, "error": message}
+
+
+@router.post("/chat/parse")
+async def parse_chat(req: ChatParseRequest):
+    """解析聊天记录并抽取素材（说话人、关键词、金句、情绪）。"""
     try:
-        from agent_os.art_layer import llm
-        result = llm("Say 'LLM OK' in Chinese", temp=0.0)
-        elapsed = time.time() - t0
-        return {
-            "status": "success",
-            "elapsed": round(elapsed, 2),
-            "response": result.strip(),
-        }
-    except Exception as e:
-        elapsed = time.time() - t0
-        return {
-            "status": "error",
-            "elapsed": round(elapsed, 2),
-            "error": str(e),
-        }
+        summary = analyze_chat(req.text)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return summary.to_dict()
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -37,7 +36,9 @@ async def generate(req: GenerateRequest):
         if evt.get("step") == "final":
             final_event = evt
         elif evt.get("step") == "error":
-            raise HTTPException(status_code=500, detail=evt.get("msg", "生成失败"))
+            code = (evt.get("data") or {}).get("code", "GENERATION_ERROR")
+            status = 503 if code in ("LLM_NOT_CONFIGURED", "LLM_AUTH_ERROR") else 500
+            raise HTTPException(status_code=status, detail=evt.get("msg", "生成失败"))
     return final_event["data"] if final_event else {}
 
 
@@ -49,12 +50,15 @@ async def generate_stream(req: GenerateRequest):
     async def event_stream():
         try:
             async for evt in stream_generate_async(req):
-                # evt 是 dict，直接 json 序列化后 yield
                 yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
         except Exception as e:
             import traceback
+
             traceback.print_exc()
-            error_payload = json.dumps({"step": "error", "msg": str(e)}, ensure_ascii=False)
+            error_payload = json.dumps(
+                {"step": "error", "msg": f"服务内部错误：{type(e).__name__}", "data": {"code": "INTERNAL_ERROR"}},
+                ensure_ascii=False,
+            )
             yield f"data: {error_payload}\n\n"
 
     return StreamingResponse(
@@ -63,5 +67,5 @@ async def generate_stream(req: GenerateRequest):
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-        }
+        },
     )

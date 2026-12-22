@@ -1,10 +1,12 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional, Union
 
 
 class GenerateRequest(BaseModel):
-    """生成请求"""
-    text: str = Field(..., description="输入文本（关键词或聊天记录）")
+    """生成请求：text 可以是纯文本、聊天记录，或 WeFlow/ChatLab 导出的 JSON。"""
+    text: Union[str, List[Dict[str, Any]], Dict[str, Any]] = Field(
+        ..., description="输入文本（关键词或聊天记录）或聊天 JSON"
+    )
     mode: str = Field(default="lyrics", description="生成模式: lyrics / poem")
     style: Optional[str] = Field(default=None, description="风格")
     intensity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
@@ -12,72 +14,73 @@ class GenerateRequest(BaseModel):
     lyric_density: Optional[str] = Field(default=None, description="句长: short / medium / long")
     poem_form: Optional[str] = Field(default=None, description="诗歌体裁: free / classical / imagist / diary")
     beam_width: int = Field(default=2, ge=1, le=4)
-    candidates: int = Field(default=1, ge=1, le=6)
+    candidates: int = Field(default=2, ge=1, le=3)
     max_refine_steps: int = Field(default=0, ge=0, le=5)
-    advanced_mode: bool = Field(default=False, description="是否启用高级优化链（多候选/rerank/refine）")
+    advanced_mode: bool = Field(default=False, description="高级模式：多候选 + LLM 评审")
     explain: bool = Field(default=True)
-    include_baseline: bool = Field(default=False, description="是否包含 baseline 对比（默认关闭）")
-    weights: Optional[Dict[str, float]] = Field(default=None, description="自定义目标函数权重")
-    structure: Optional[List[Dict]] = Field(default=None, description="用户自定义 DSL")
+    include_baseline: bool = Field(default=False, description="保留字段，暂未使用")
+    weights: Optional[Dict[str, float]] = Field(default=None, description="保留字段")
+    structure: Optional[List[Dict]] = Field(default=None, description="保留字段")
 
-    class Config:
-        json_schema_extra = {
+    model_config = {
+        "json_schema_extra": {
             "example": {
-                "text": "分手后的聊天记录",
+                "text": "小明：新年快乐\n小红：记得我们第一次见面是在咖啡店",
                 "mode": "lyrics",
                 "style": "douyin_sad",
-                "intensity": 0.8,
-                "beam_width": 2,
-                "explain": True
+                "advanced_mode": False,
             }
         }
+    }
+
+
+class ChatParseRequest(BaseModel):
+    """聊天解析请求。"""
+    text: Union[str, List[Dict[str, Any]], Dict[str, Any]] = Field(..., description="聊天文本或 JSON")
 
 
 class CandidateItem(BaseModel):
-    """候选结果"""
     index: int
     text: str
     score: float
-    score_details: Dict[str, float]
-
-
-class StepRecord(BaseModel):
-    """优化步骤记录"""
-    step: int
-    issues: List[str]
-    applied_op: Optional[str]
+    hook: str = ""
 
 
 class ExplanationResponse(BaseModel):
-    """创作说明"""
-    emotion_arc: str
-    style_decisions: Dict[str, Any]
-    structure_type: str
-    hook_strategy: str
-    objective_weights: Optional[Dict[str, float]]
-    optimization_steps: List[StepRecord]
-    final_refine_steps: int
+    emotion_arc: str = ""
+    style_decisions: Dict[str, Any] = Field(default_factory=dict)
+    structure_type: str = ""
+    hook_strategy: str = ""
+    objective_weights: Optional[Dict[str, float]] = None
+    optimization_steps: List[Dict[str, Any]] = Field(default_factory=list)
+    final_refine_steps: int = 0
+    judge_reason: str = ""
 
 
 class GenerateResponse(BaseModel):
-    """生成响应"""
+    """生成响应。"""
+    request_id: str = ""
     mode: str
+    path: str = "fast"
+    title: str = ""
     style: str
+    style_key: str = ""
+    bpm: int = 0
     emotion: str
-    emotion_intensity: float
-    # Baseline（无优化链）
-    baseline_text: str
-    baseline_hook: str
-    baseline_score: float
-    baseline_score_details: Dict[str, float]
-    # 优化后（有优化链）
-    optimized_text: str
-    optimized_hook: str
-    optimized_score: float
-    optimized_score_details: Dict[str, float]
-    # 对比
-    delta: float
-    # 创作说明
+    lyric_text: str = ""
+    lyric_marked: str = ""
+    lrc: str = ""
+    sections: List[Dict[str, Any]] = Field(default_factory=list)
+    hook: str = ""
+    baseline_text: str = ""
+    baseline_hook: str = ""
+    baseline_score: float = 0.0
+    baseline_score_details: Dict[str, float] = Field(default_factory=dict)
+    optimized_text: str = ""
+    optimized_hook: str = ""
+    optimized_score: float = 0.0
+    optimized_score_details: Dict[str, float] = Field(default_factory=dict)
+    delta: float = 0.0
     explanation: Optional[ExplanationResponse] = None
-    # 所有候选
-    candidates: List[CandidateItem]
+    candidates: List[CandidateItem] = Field(default_factory=list)
+    chat_summary: Optional[Dict[str, Any]] = None
