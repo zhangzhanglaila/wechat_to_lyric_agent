@@ -277,3 +277,75 @@ def test_audio_engine_paths_follow_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "soundfont_path", str(tmp_path / "sf.sf2"))
     assert get_sing_output_dir() == str(tmp_path / "out")
     assert get_soundfont_path() == str(tmp_path / "sf.sf2")
+
+
+def test_export_mp3_retries_after_failure_then_succeeds(tmp_path, monkeypatch):
+    import subprocess
+
+    from agent_os.audio_mixer import AudioMixer
+
+    wav = save_wav(np.zeros(SR), str(tmp_path / "retry.wav"), SR)
+    calls = {"n": 0}
+
+    def fake_run(cmd, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise subprocess.CalledProcessError(1, cmd)
+        out = cmd[-1]
+        with open(out, "wb") as f:
+            f.write(b"ID3fake-mp3")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    result = AudioMixer.export_mp3(wav, retries=2)
+    assert calls["n"] == 2
+    assert result is not None and result.endswith(".mp3")
+    assert os.path.getsize(result) > 0
+
+
+def test_export_mp3_gives_up_after_retries(tmp_path, monkeypatch):
+    import subprocess
+
+    from agent_os.audio_mixer import AudioMixer
+
+    wav = save_wav(np.zeros(SR), str(tmp_path / "fail.wav"), SR)
+    calls = {"n": 0}
+
+    def always_fail(cmd, **kwargs):
+        calls["n"] += 1
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(subprocess, "run", always_fail)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert AudioMixer.export_mp3(wav, retries=2) is None
+    assert calls["n"] == 3
+
+
+def test_export_mp3_uses_configured_ffmpeg_path(tmp_path, monkeypatch):
+    import subprocess
+
+    from agent_os.audio_mixer import AudioMixer
+
+    wav = save_wav(np.zeros(SR), str(tmp_path / "cfg.wav"), SR)
+    fake_ffmpeg = tmp_path / "ffmpeg.exe"
+    fake_ffmpeg.write_bytes(b"x")
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["exe"] = cmd[0]
+        with open(cmd[-1], "wb") as f:
+            f.write(b"ID3fake-mp3")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    from backend.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "ffmpeg_path", str(fake_ffmpeg))
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = AudioMixer.export_mp3(wav)
+    assert result is not None
+    assert seen["exe"] == str(fake_ffmpeg)

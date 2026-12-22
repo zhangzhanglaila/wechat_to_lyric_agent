@@ -106,9 +106,7 @@ class AudioMixer:
         import subprocess
         import time
 
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            return None
+        ffmpeg: Optional[str] = None
         try:
             from backend.config import get_settings
 
@@ -117,6 +115,10 @@ class AudioMixer:
                 ffmpeg = cfg_path
         except Exception:
             pass
+        if not ffmpeg:
+            ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
         mp3_path = os.path.splitext(wav_path)[0] + ".mp3"
         last_error: Optional[Exception] = None
         for attempt in range(retries + 1):
