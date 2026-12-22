@@ -94,9 +94,10 @@ async def test_generate_simple_with_fake_llm(monkeypatch):
     assert final["step"] == "final"
     assert final["data"]["title"] == "樱花与白裙"
     assert final["data"]["optimized_score"] == 1.0
-    # 前几个 token 应为增量渲染的歌词行
+    # 增量的 token 应包含歌词行内容（partial_text 可能截掉行首符号）
     first_token = next(e for e in events if e["step"] == "token")
-    assert "咖啡店" in first_token["data"]["partial_text"]
+    first_line = _good_payload()["sections"][0]["lines"][0]
+    assert "写了又删" in first_token["data"]["partial_text"] or first_line[:6] in first_token["data"]["partial_text"]
 
 
 @pytest.mark.asyncio

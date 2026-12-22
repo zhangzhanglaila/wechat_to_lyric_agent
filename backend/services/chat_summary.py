@@ -158,6 +158,24 @@ def _build_story_hint(
     return "，".join(parts)
 
 
+def _gift_words(keywords: List[str], limit: int = 4) -> List[str]:
+    """从高频词里挑出适合写进歌词的「意象词」（去重，优先具象名词）。"""
+    from backend.services.lyric_styles import BANNED_CLICHES
+
+    out: List[str] = []
+    for w in keywords:
+        if not w or len(w) < 2 or len(w) > 6:
+            continue
+        if any(c in w for c in BANNED_CLICHES):
+            continue
+        if w in out:
+            continue
+        out.append(w)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def summarize(messages: List[ChatMessage], max_excerpt_messages: int = 80) -> ChatSummary:
     """从消息列表提取结构化素材。"""
     meaningful = [m for m in messages if _is_meaningful(m)]

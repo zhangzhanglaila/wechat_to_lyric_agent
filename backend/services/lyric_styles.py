@@ -72,6 +72,9 @@ RHYME_MODES: Dict[str, str] = {
     "folk": "even",
     "jay_chou": "even",
     "classical": "aabb",
+    "modern": "free",
+    "imagist": "free",
+    "diary": "free",
 }
 
 RHYME_MODE_LABELS: Dict[str, str] = {

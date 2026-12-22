@@ -22,6 +22,7 @@ def test_cli_demo_generate_writes_text_and_json(tmp_path, capsys, monkeypatch):
     data = json.loads(capsys.readouterr().out)
     assert data["path"] == "demo"
     assert data["title"] == "樱花与白裙"
+    assert "礼物" in data["lyric_marked"] or "拉钩" in data["lyric_marked"]
     reset_settings_cache()
 
 

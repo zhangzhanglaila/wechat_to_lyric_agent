@@ -1,11 +1,11 @@
 {
   "filename": "example_song.mp3",
   "format": "mp3",
-  "duration": 106.5,
+  "duration": 106.1,
   "bpm": 92,
   "melody_key": "A_minor",
   "style": "抖音伤感",
-  "emotion": "hope",
+  "emotion": "joy",
   "vocal_mode": "formant",
-  "size_bytes": 2578796
+  "size_bytes": 2548844
 }
