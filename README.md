@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#快速开始"><img src="https://img.shields.io/badge/Quick%20Start-Docker%20%7C%20local-00A1D6" alt="Quick Start"></a>
+  <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/Vue-3-42B883?logo=vue.js&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
@@ -154,6 +155,15 @@ npm run dev   # http://localhost:5173，自动代理 /api 到 8000
 | `OPENAI_API_KEY` | 空 | LLM Key；为空自动进入 Demo 模式 |
 | `OPENAI_API_BASE` | `https://api.deepseek.com/v1` | 任意 OpenAI 兼容接口 |
 | `MODEL_NAME` | `deepseek-chat` | 模型名 |
+
+可切换的模型服务（只需改 `OPENAI_API_BASE` + `MODEL_NAME` + 对应 Key）：
+
+| 服务 | `OPENAI_API_BASE` | `MODEL_NAME` 示例 |
+|---|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| SiliconFlow | `https://api.siliconflow.cn/v1` | `Qwen/Qwen2.5-7B-Instruct` |
+| 本地 Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` |
 | `DEMO_MODE` | `0` | 设为 `1` 强制 Demo 模式（即使配了 Key） |
 | `SING_OUTPUT_DIR` | `output/sing` | 生成音频目录 |
 | `FFMPEG_PATH` | 自动查找 | ffmpeg 可执行文件路径 |
