@@ -81,11 +81,11 @@ def run_baseline(content, mode, style, constraints: dict) -> tuple:
     Baseline 生成：跳过 refine loop，只保留 DSL + 人类化。
     用于对比优化效果。
     """
-    from agent_os.integration import (
+    from agent_os.legacy.integration import (
         EnhancedAgentOS, StructureDSLGenerator, TextGenerator,
         HookOptimizer, CandidateScorer, GenerationMode,
     )
-    from agent_os.art_layer import get_style_template, StylePreset, EmotionVector
+    from agent_os.legacy.art_layer import get_style_template, StylePreset, EmotionVector
 
     eos = EnhancedAgentOS()
     gen_mode = GenerationMode.LYRICS if mode == "lyrics" else GenerationMode.POEM
@@ -201,7 +201,7 @@ def main():
     mode = args.mode
     style = args.style
 
-    from agent_os.integration import EnhancedAgentOS
+    from agent_os.legacy.integration import EnhancedAgentOS
 
     # ── Baseline ──────────────────────────────────────────────
     if args.baseline:

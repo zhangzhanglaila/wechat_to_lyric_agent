@@ -8,7 +8,7 @@ import sys
 import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agent_os import (
+from agent_os.legacy import (
     Task, TaskPriority, TaskStatus,
     StateSnapshot, StateSnapshotBuilder, ExecutionGate, GateDecision,
     TaskSnapshot, WorkerSnapshot, QueueSnapshot, CostModelSnapshot,
@@ -330,7 +330,7 @@ def test_snapshot_builder():
     print("Snapshot Builder")
     print("=" * 50)
 
-    from agent_os import AgentOSKernel
+    from agent_os.legacy import AgentOSKernel
 
     kernel = AgentOSKernel()
     builder = kernel.engine.snapshot_builder

@@ -23,8 +23,8 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 from enum import Enum
 
-from agent_os import AgentOSKernel, ExecutionGate, StateSnapshotBuilder, StateSnapshot
-from agent_os.art_layer import (
+from agent_os.legacy import AgentOSKernel, ExecutionGate, StateSnapshotBuilder, StateSnapshot
+from agent_os.legacy.art_layer import (
     ArtPipeline, EmotionVector, ChatCompressionLayer,
     StylePreset, StylePresetLibrary, EmotionCurve,
     HumanRewriteLayer,
@@ -343,7 +343,7 @@ class TextGenerator:
         流式版本：返回一个 async generator，yield 每个 token。
         令牌通过 yield_fn 实时推送（供 SSE 前端显示）。
         """
-        from agent_os.art_layer import llm_stream
+        from agent_os.legacy.art_layer import llm_stream
 
         primary, intensity = emotion_vector.get_primary()
         emotion_context = emotion_vector.to_prompt_context()
@@ -401,7 +401,7 @@ class TextGenerator:
         emotion_vector: EmotionVector, yield_fn,
     ):
         """诗歌流式生成"""
-        from agent_os.art_layer import llm_stream
+        from agent_os.legacy.art_layer import llm_stream
 
         primary, intensity = emotion_vector.get_primary()
         emotion_context = emotion_vector.to_prompt_context()

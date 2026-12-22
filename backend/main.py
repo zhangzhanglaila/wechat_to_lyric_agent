@@ -1,41 +1,102 @@
 """
 WeChat2Song / GenWriter Agent - FastAPI Backend
 """
+from __future__ import annotations
+
+import logging
 import os
-from dotenv import load_dotenv
+import time
+from contextlib import asynccontextmanager
 
-# 显式加载 .env，确保子进程也能读到环境变量（override=True 优先使用 .env）
-load_dotenv(override=True)
+from backend.config import get_settings
 
-from fastapi import FastAPI
+# 尽早加载 .env（pydantic-settings 在 get_settings() 时读取；这里兼容其他模块直接读 os.environ）
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(override=False)
+except Exception:  # pragma: no cover
+    pass
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+
 from backend.api.generate import router as generate_router
 from backend.api.sing import router as sing_router
+from agent_os.audio_engine import prune_output_dir
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("backend.main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    settings.sing_output_path.mkdir(parents=True, exist_ok=True)
+    removed = prune_output_dir(
+        str(settings.sing_output_path),
+        settings.output_retention_hours,
+        settings.max_output_files,
+    )
+    if removed:
+        logger.info("pruned %s stale output files", removed)
+    if not settings.llm_configured:
+        logger.warning("LLM API Key 未配置：将以 Demo 模式运行（返回内置样例）")
+    yield
+
 
 app = FastAPI(
     title="WeChat2Song API",
     description="微信聊天记录、关键词或故事转中文歌词，并继续生成可播放歌曲 demo。",
-    version="1.0.0",
+    version="2.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"服务内部错误：{type(exc).__name__}"},
+    )
+
+
+@app.get("/api/health", tags=["系统"])
+async def health():
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "llm_configured": settings.llm_configured,
+        "demo_mode": settings.demo_mode or not settings.llm_configured,
+        "model": settings.model_name,
+        "time": int(time.time()),
+    }
+
+
 app.include_router(generate_router)
 app.include_router(sing_router)
 
-# 输出目录静态文件服务（音频文件）
+# 输出目录静态文件服务（兼容直接访问 /output/sing/<file>）
 output_dir = os.path.join(os.path.dirname(__file__), "..", "output")
 os.makedirs(os.path.join(output_dir, "sing"), exist_ok=True)
+app.mount("/output", StaticFiles(directory=output_dir), name="output")
 
 # 前端静态文件（打包后）
 dist_dir = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
@@ -49,6 +110,7 @@ else:
 
 if __name__ == "__main__":
     import uvicorn
+
     print()
     print("WeChat2Song / GenWriter Agent")
     print("   Server:  http://localhost:8000")
