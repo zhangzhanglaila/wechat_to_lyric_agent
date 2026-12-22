@@ -3,8 +3,9 @@ v7.6 Agent OS - State Snapshot Layer Tests
 ============================================
 """
 
+import os
 import sys
-sys.path.insert(0, '.')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent_os import (
     Task, TaskPriority, TaskStatus,

@@ -49,8 +49,8 @@ WeChat chat logs / keywords
   -> 混音输出 WAV / mixed WAV output
 ```
 
-仓库内提供了一个示例输入：[example_chat.txt](example_chat.txt)。  
-A sample input is included in this repository: [example_chat.txt](example_chat.txt).
+仓库内提供了一个示例输入：[examples/example_chat.txt](examples/example_chat.txt)。  
+A sample input is included in this repository: [examples/example_chat.txt](examples/example_chat.txt).
 
 ## 快速开始 / Quick Start
 
@@ -185,22 +185,48 @@ The final event includes:
 ## 项目结构 / Project Structure
 
 ```text
-backend/
+backend/                   # FastAPI 服务 / FastAPI service
   main.py                  # FastAPI 入口 / FastAPI entry
   api/generate.py          # 歌词/诗歌生成 API / lyric/poem generation API
   api/sing.py              # 歌词转歌曲 API / lyrics-to-song API
+  schemas/                 # 请求/响应模型 / request/response models
   services/generator.py    # Simple / Advanced 生成调度 / generation orchestration
   services/singer.py       # 旋律、MIDI、TTS、混音调度 / melody, MIDI, TTS, mixing orchestration
 
-frontend/
+frontend/                  # Vue 3 + Vite Web UI
   src/App.vue              # Web UI 主界面 / main Web UI
   src/components/          # pipeline、结果、评分、说明组件 / pipeline, result, score, explanation components
 
-agent_os/
+agent_os/                  # 生成引擎 / generation engine
+  __init__.py              # Agent OS 内核（调度、状态快照、执行门控）/ Agent OS kernel
   art_layer.py             # LLM、风格模板、情绪对象 / LLM, style templates, emotion objects
   integration.py           # Advanced Mode pipeline
   melody_generator.py      # 旋律生成 / melody generation
   audio_engine.py          # MIDI、TTS、混音 / MIDI, TTS, mixing
+
+cli/
+  chat2lyric_agent.py      # 命令行生成入口 / CLI entry
+
+tests/
+  test_agent_os.py         # Agent OS 内核自检 / Agent OS smoke tests
+
+examples/
+  example_chat.txt         # 示例聊天记录 / sample chat log
+
+assets/soundfonts/         # 运行时下载的 Soundfont / soundfont downloaded at runtime
+```
+
+### 命令行用法 / CLI Usage
+
+```bash
+python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --style douyin_sad --explain
+```
+
+运行内核自检：  
+Run the kernel smoke tests:
+
+```bash
+python tests/test_agent_os.py
 ```
 
 ## 隐私说明 / Privacy

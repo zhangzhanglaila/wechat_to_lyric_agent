@@ -5,26 +5,28 @@ v12.x GenWriter Agent - 歌词/诗歌生成引擎
 
 用法：
     # 基础生成
-    python chat2lyric_agent.py --input chat.txt --mode lyrics --style douyin_sad
+    python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --style douyin_sad
 
     # 带创作说明输出
-    python chat2lyric_agent.py --input keywords.txt --mode poem --style modern --explain
+    python cli/chat2lyric_agent.py --input keywords.txt --mode poem --style modern --explain
 
     # Baseline 对比（不加优化链的原始生成）
-    python chat2lyric_agent.py --input chat.txt --mode lyrics --baseline
+    python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --baseline
 
     # 完整可配置
-    python chat2lyric_agent.py --input chat.txt --mode lyrics \\
+    python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics \\
         --style douyin_sad --intensity 0.8 \\
         --candidates 3 --beam-width 2 \\
         --explain --show-candidates
 """
 
 import os
+import sys
 import argparse
 import json
 from dotenv import load_dotenv
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 load_dotenv()
 
 # 禁用代理
@@ -136,10 +138,10 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例：
-  python chat2lyric_agent.py --input chat.txt --mode lyrics --style douyin_sad
-  python chat2lyric_agent.py --input keywords.txt --mode poem --style modern --explain
-  python chat2lyric_agent.py --input chat.txt --mode lyrics --baseline --explain
-  python chat2lyric_agent.py --input chat.txt --mode lyrics --intensity 0.9 --beam-width 3 --explain
+  python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --style douyin_sad
+  python cli/chat2lyric_agent.py --input keywords.txt --mode poem --style modern --explain
+  python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --baseline --explain
+  python cli/chat2lyric_agent.py --input examples/example_chat.txt --mode lyrics --intensity 0.9 --beam-width 3 --explain
         """
     )
     parser.add_argument("--input", type=str, required=True,

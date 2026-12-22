@@ -1,8 +1,15 @@
-# WeChatChat2Lyric-Agent v5.7 依赖
-# 移除 LangChain，使用原生 OpenAI client
+# WeChatChat2Lyric-Agent 依赖（后端 + agent_os 引擎 + CLI）
 
+# Web 服务
+fastapi>=0.100.0
+uvicorn[standard]>=0.23.0
+pydantic>=2.0.0
+
+# LLM（原生 OpenAI client，不使用 LangChain）
 openai>=1.0.0
 python-dotenv>=1.0.0
+
+# 音频 / 唱歌
 edge-tts>=6.1.0
 mido>=1.3.0
 pretty_midi>=0.2.10
