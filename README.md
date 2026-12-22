@@ -95,6 +95,21 @@
 - 失败时按错误码给出中文引导（未配置 Key / Key 无效 / 限流 / 超时 / 唱歌超时等）
 - 所有响应带 `X-Request-ID`，后端日志为结构化 JSON，便于排查一次生成的全链路
 
+## 命令行使用
+
+```bash
+# Demo 模式直接体验（无需 API Key）：生成歌词
+python -m cli.chat2song --input examples/example_chat.txt --mode lyrics --style douyin_sad
+
+# 保存歌词并同时生成歌曲
+python -m cli.chat2song --input examples/example_chat.txt --style pop --out lyrics.txt --sing
+
+# 局部改写第 3 段（下标从 0 开始）
+python -m cli.chat2song --input examples/example_chat.txt --rewrite 2 --preset more_poetic
+```
+
+`cli/chat2song.py` 与 Web 后端共用同一套聊天解析、歌词校验、局部改写与唱歌引擎。
+
 ## 快速开始
 
 ### 方式一：Docker Compose（推荐）
@@ -211,10 +226,11 @@ agent_os/
   audio_vocal.py           # 共振峰歌声合成与 edge-tts 朗读
   audio_mixer.py           # 混音 / 母带 / ffmpeg MP3 导出
   audio_resources.py       # soundfont 下载校验 / 临时文件清理 / 输出目录回收
-  legacy/                  # 旧版实验性引擎（仅 CLI 使用）
+  legacy/                  # 旧版实验性引擎（仅旧 CLI 兼容使用）
 
 frontend/                  # Vue 3 + Vite + Tailwind UI
-cli/chat2lyric_agent.py    # 命令行歌词生成（使用 legacy 引擎）
+cli/chat2song.py           # 命令行歌词/改写/歌曲生成（与 Web 后端同一条 v2 链路）
+cli/chat2lyric_agent.py    # 旧版命令行入口（legacy 引擎，保留兼容）
 tests/                     # pytest（聊天解析 / 歌词引擎 / 歌曲引擎）
 examples/
   example_chat.txt         # 示例聊天记录

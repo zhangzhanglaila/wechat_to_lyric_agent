@@ -82,10 +82,8 @@ def run_baseline(content, mode, style, constraints: dict) -> tuple:
     用于对比优化效果。
     """
     from agent_os.legacy.integration import (
-        EnhancedAgentOS, StructureDSLGenerator, TextGenerator,
-        HookOptimizer, CandidateScorer, GenerationMode,
+        EnhancedAgentOS, CandidateScorer, GenerationMode,
     )
-    from agent_os.legacy.art_layer import get_style_template, StylePreset, EmotionVector
 
     eos = EnhancedAgentOS()
     gen_mode = GenerationMode.LYRICS if mode == "lyrics" else GenerationMode.POEM
@@ -209,7 +207,7 @@ def main():
             content, mode, style, constraints
         )
         print(f"\n{'='*56}")
-        print(f"  Baseline（无优化链的原始 LLM 生成）")
+        print("  Baseline（无优化链的原始 LLM 生成）")
         print(f"{'='*56}")
         print()
         print("【歌词】")
@@ -223,7 +221,7 @@ def main():
         print(format_score_table(bl_details, bl_score))
         print()
         print(f"{'='*56}")
-        print(f"  优化后（完整管线）")
+        print("  优化后（完整管线）")
         print(f"{'='*56}")
         print()
 
@@ -291,7 +289,7 @@ def main():
                 f.write(f"\n\n# Hook: {result.hook}\n")
             if args.explain:
                 f.write(f"\n# Score: {result.score:.2f}\n")
-                f.write(f"\n# Explanation:\n")
+                f.write("\n# Explanation:\n")
                 for line in format_explanation(result.creation_explanation).split("\n"):
                     f.write(f"# {line}\n")
         print(f"\n✅ 已保存: {args.save}")
