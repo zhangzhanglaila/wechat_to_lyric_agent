@@ -1,265 +1,279 @@
 """
-Singer Service - 歌曲生成服务
+Singer Service - 歌词 → 歌曲生成编排
 
-SSE异步生成器模式，复用 generator.py 的 _emit / request_id 模式。
-流程：parse → melody → midi → synth → tts → mix → final
+链路（SSE 事件）：
+  parse → melody → midi → synth → vocal → mix → final
+
+- 旋律：确定性动机生成（同段落复用同一旋律）
+- 伴奏：主旋律 + 和弦铺底 + 贝斯 + 轻鼓点（MIDI + pretty_midi/FluidSynth 渲染）
+- 人声：共振峰歌声合成（按每个字的旋律音高与起拍对齐），可选 edge-tts 朗读模式
+- 混音：时间轴对齐 + 软限幅 + 响度归一，并尝试导出 MP3
 """
-import os
-import sys
+from __future__ import annotations
+
+import asyncio
 import json
+import logging
+import os
+import tempfile
 import time
 import uuid
-import asyncio
-import logging
-import tempfile
+from typing import Any, AsyncIterator, Dict, List, Optional
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
-from agent_os.melody_generator import generate_melody, MelodySpec
+from backend.config import get_settings
 from agent_os.audio_engine import (
-    MidiSynthesizer, VocalGenerator, AudioMixer,
-    ensure_soundfont, cleanup_temp_files, SING_OUTPUT_DIR,
+    AudioMixer,
+    MidiSynthesizer,
+    VocalGenerator,
+    ensure_soundfont,
+    prune_output_dir,
+    cleanup_temp_files,
 )
-from agent_os.art_layer import (
-    StyleTemplate, STYLE_TEMPLATES, StylePreset, EmotionVector,
-    get_style_template,
-)
+from agent_os.melody_generator import MusicStyle, generate_melody, parse_lyrics_sections
 
 logger = logging.getLogger(__name__)
 
 SING_TIMEOUT_SECONDS = float(os.getenv("SING_TIMEOUT_SECONDS", "180"))
 
+# 风格 → 旋律/速度参数（key art key）
+STYLE_MUSIC: Dict[str, Dict[str, Any]] = {
+    "douyin_sad": {"name": "抖音伤感", "bpm": 92, "key": "A_minor", "lyric_density": "short", "melody_pattern": "jump"},
+    "rap": {"name": "中文说唱", "bpm": 138, "key": "E_minor", "lyric_density": "short", "melody_pattern": "jump"},
+    "emo_pop": {"name": "Emo流行", "bpm": 110, "key": "D_minor", "lyric_density": "short", "melody_pattern": "flat"},
+    "pop": {"name": "流行", "bpm": 100, "key": "C_major", "lyric_density": "medium", "melody_pattern": "smooth"},
+    "heartbreak": {"name": "失恋", "bpm": 78, "key": "A_minor", "lyric_density": "medium", "melody_pattern": "smooth"},
+    "folk": {"name": "民谣", "bpm": 84, "key": "G_major", "lyric_density": "long", "melody_pattern": "smooth"},
+    "jay_chou": {"name": "周杰伦式", "bpm": 86, "key": "C_major", "lyric_density": "medium", "melody_pattern": "jump"},
+    "modern": {"name": "现代诗", "bpm": 80, "key": "F_major", "lyric_density": "medium", "melody_pattern": "smooth"},
+    "classical": {"name": "古典诗", "bpm": 76, "key": "G_major", "lyric_density": "medium", "melody_pattern": "smooth"},
+    "imagist": {"name": "意象派", "bpm": 80, "key": "D_minor", "lyric_density": "medium", "melody_pattern": "flat"},
+    "diary": {"name": "日记体", "bpm": 88, "key": "C_major", "lyric_density": "long", "melody_pattern": "smooth"},
+}
 
-def _emit(step: str, msg: str, data, elapsed: float) -> dict:
-    """创建SSE事件"""
-    payload = {"step": step, "msg": msg, "elapsed": round(elapsed, 2)}
+
+def _emit(step: str, msg: str, data: Any, elapsed: float) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"step": step, "msg": msg, "elapsed": round(elapsed, 2)}
     if data is not None:
         payload["data"] = data
     return payload
 
 
-def _resolve_style(style_name: str) -> StyleTemplate:
-    """解析风格名称为StyleTemplate"""
-    style_map = {
-        "jay_chou": StylePreset.JAY_CHOU,
-        "folk": StylePreset.FOLK,
-        "heartbreak": StylePreset.HEARTBREAK,
-        "nostalgic": StylePreset.NOSTALGIC,
-        "darkness": StylePreset.DARKNESS,
-        "douyin_sad": StylePreset.DOUYIN_SAD,
-        "rap": StylePreset.RAP,
-        "emo_pop": StylePreset.EMO_POP,
-    }
-    preset = style_map.get(style_name, StylePreset.HEARTBREAK)
-    return get_style_template(preset)
+def resolve_music_style(style_key: str, tempo: int = 0) -> MusicStyle:
+    preset = STYLE_MUSIC.get(style_key or "", STYLE_MUSIC["heartbreak"])
+    bpm = tempo if tempo and tempo > 0 else preset["bpm"]
+    return MusicStyle(
+        name=preset["name"],
+        key=preset["key"],
+        bpm=max(40, min(200, int(bpm))),
+        lyric_density=preset["lyric_density"],
+        melody_pattern=preset["melody_pattern"],
+    )
 
 
 def _detect_emotion(lyrics: str) -> str:
-    """简单情绪检测"""
-    sad_words = ["伤", "痛", "哭", "泪", "忘", "离", "散", "碎", "冷", "寒"]
-    joy_words = ["笑", "乐", "甜", "美", "爱", "暖", "光", "晴", "星"]
-    anger_words = ["恨", "怒", "烦", "燥", "骂", "打", "撕", "裂"]
+    from backend.services.chat_parser import EMOTION_LEXICON
 
-    text = lyrics.lower()
-    scores = {
-        "sad": sum(1 for w in sad_words if w in text),
-        "joy": sum(1 for w in joy_words if w in text),
-        "anger": sum(1 for w in anger_words if w in text),
-    }
-    if max(scores.values()) == 0:
+    text = (lyrics or "").lower()
+    scores = {emo: sum(1 for w in words if w in text) for emo, words in EMOTION_LEXICON.items()}
+    if max(scores.values(), default=0) == 0:
         return "nostalgic"
     return max(scores, key=scores.get)
 
 
-async def stream_sing_async(req):
-    """
-    唱歌SSE异步生成器。
-
-    Yields:
-        dict: SSE事件 {"step", "msg", "elapsed", "data"}
-    """
+async def stream_sing_async(req) -> AsyncIterator[Dict[str, Any]]:
+    """唱歌 SSE 异步生成器。"""
     request_id = uuid.uuid4().hex[:12]
     t0 = time.time()
-    temp_files = []
+    temp_files: List[str] = []
+    settings = get_settings()
+    output_dir = str(settings.sing_output_path)
 
-    def emit(step, msg, data=None):
+    def emit(step: str, msg: str, data: Any = None) -> Dict[str, Any]:
         if isinstance(data, dict):
             data["request_id"] = request_id
         return _emit(step, msg, data, time.time() - t0)
 
     try:
         # ===== Step 1: 解析 =====
-        yield emit("parse", "解析歌词和风格...")
+        yield emit("parse", "解析歌词与风格...")
         await asyncio.sleep(0)
 
-        template = _resolve_style(req.style)
-        if req.tempo > 0:
-            template.bpm = req.tempo
-        emotion = _detect_emotion(req.lyrics)
+        lyrics_raw = (req.lyrics or "").strip()
+        if not lyrics_raw:
+            yield emit("error", "歌词为空，请先生成或输入歌词。", {"code": "EMPTY_LYRICS"})
+            return
 
-        yield emit("parse", f"风格: {template.name}, 情绪: {emotion}, BPM: {template.bpm}", {
-            "style": template.name,
-            "emotion": emotion,
-            "bpm": template.bpm,
-            "melody_pattern": template.melody_pattern,
-        })
-        await asyncio.sleep(0)
-
-        # ===== Step 2: LLM生成旋律 =====
-        yield emit("melody", "LLM正在创作旋律...")
-
-        melody = await asyncio.to_thread(
-            generate_melody, req.lyrics, template, emotion
+        style_key = req.style or "heartbreak"
+        music_style = resolve_music_style(style_key, getattr(req, "tempo", 0) or 0)
+        emotion = _detect_emotion(lyrics_raw)
+        sections = parse_lyrics_sections(lyrics_raw)
+        yield emit(
+            "parse",
+            f"风格：{music_style.name}，情绪：{emotion}，BPM：{music_style.bpm}，段数：{len(sections)}",
+            {
+                "style": music_style.name,
+                "style_key": style_key,
+                "emotion": emotion,
+                "bpm": music_style.bpm,
+                "key": music_style.key,
+                "section_count": len(sections),
+            },
         )
-
-        yield emit("melody", f"旋律生成完成: {len(melody.notes)}个音符, 调性{melody.key}", {
-            "key": melody.key,
-            "bpm": melody.bpm,
-            "note_count": len(melody.notes),
-        })
         await asyncio.sleep(0)
 
-        # ===== Step 3: 生成MIDI =====
-        yield emit("midi", "生成MIDI文件...")
-        os.makedirs(SING_OUTPUT_DIR, exist_ok=True)
-        midi_path = os.path.join(SING_OUTPUT_DIR, f"{request_id}.mid")
-        temp_files.append(midi_path)
-
-        await asyncio.to_thread(
-            MidiSynthesizer.melody_to_midi, melody, midi_path
+        # ===== Step 2: 旋律 =====
+        yield emit("melody", "生成旋律（确定性动机：主歌/副歌各自复用）...")
+        text_for_melody = "\n".join(
+            f"【{s['type']}】\n" + "\n".join(s["lines"]) for s in sections
         )
-
-        yield emit("midi", "MIDI文件生成完成", {"path": midi_path})
+        melody = await asyncio.to_thread(generate_melody, text_for_melody, music_style, emotion)
+        yield emit(
+            "melody",
+            f"旋律生成完成：{len([n for n in melody.notes if not n.is_rest])} 个音符，调性 {melody.key}，时长约 {melody.duration_seconds:.0f}s",
+            {
+                "key": melody.key,
+                "bpm": melody.bpm,
+                "note_count": len([n for n in melody.notes if not n.is_rest]),
+                "duration": round(melody.duration_seconds, 1),
+                "seed": melody.seed,
+            },
+        )
         await asyncio.sleep(0)
 
-        # ===== Step 4: 合成伴奏音频 =====
-        instrumental_path = None
-        if req.mode != "vocal_only":
-            yield emit("synth", "合成伴奏音频...")
+        mode = getattr(req, "mode", "full") or "full"  # full / instrumental / vocal_only / synth / speech
+        if mode == "speech":
+            mode = "speech_full"
 
-            # 确保soundfont可用
-            sf = await asyncio.to_thread(ensure_soundfont)
-            if sf:
-                yield emit("synth", f"Soundfont: {os.path.basename(sf)}")
-
-            audio_path = os.path.join(SING_OUTPUT_DIR, f"{request_id}_inst.wav")
-            temp_files.append(audio_path)
-
-            instrumental_path = await asyncio.to_thread(
-                MidiSynthesizer.midi_to_audio, midi_path, audio_path, sf
-            )
-
-            yield emit("synth", "伴奏合成完成", {"path": instrumental_path})
+        # ===== Step 3: MIDI =====
+        midi_path = None
+        if mode not in ("vocal_only",):
+            yield emit("midi", "生成 MIDI 编曲（主旋律 + 和弦 + 贝斯 + 鼓）...")
+            os.makedirs(output_dir, exist_ok=True)
+            midi_path = os.path.join(output_dir, f"{request_id}.mid")
+            temp_files.append(midi_path)
+            await asyncio.to_thread(MidiSynthesizer.melody_to_midi, melody, midi_path)
+            yield emit("midi", "MIDI 生成完成", {"path": os.path.basename(midi_path)})
             await asyncio.sleep(0)
 
-        # ===== Step 5: 人声生成（TTS或合成歌声） =====
-        vocal_paths = []
-        vocal_combined_path = None
-        if req.mode != "instrumental":
+        # ===== Step 4: 伴奏渲染 =====
+        instrumental_path = None
+        if mode not in ("vocal_only",):
+            yield emit("synth", "渲染伴奏音频...")
+            sf = await asyncio.to_thread(ensure_soundfont)
+            inst_wav = os.path.join(output_dir, f"{request_id}_inst.wav")
+            temp_files.append(inst_wav)
+            instrumental_path = await asyncio.to_thread(
+                MidiSynthesizer.midi_to_audio, midi_path, inst_wav, sf or ""
+            )
+            yield emit("synth", "伴奏渲染完成", {"path": os.path.basename(instrumental_path)})
+            await asyncio.sleep(0)
+
+        # ===== Step 5: 人声 =====
+        vocal_path: Optional[str] = None
+        vocal_mode = "formant"
+        if mode not in ("instrumental",):
             vocal_dir = tempfile.mkdtemp(prefix=f"sing_{request_id}_")
             temp_files.append(vocal_dir)
-
-            if req.mode == "synth":
-                # 合成歌声模式（波表+共振峰+颤音）
-                yield emit("tts", "合成歌声生成中（波表合成+共振峰滤波）...")
-
-                vocal_combined_path = await VocalGenerator.generate_synth_singing(
-                    melody, req.lyrics, emotion, req.style,
-                    output_dir=vocal_dir,
+            if mode in ("full", "vocal_only"):
+                yield emit("vocal", "合成歌声（共振峰合成，逐字对齐旋律音高与节拍）...")
+                vocal_path = await VocalGenerator.generate_synth_singing(
+                    melody, text_for_melody, emotion, style_key, output_dir=vocal_dir
                 )
-
-                if vocal_combined_path and os.path.exists(vocal_combined_path):
-                    vocal_paths = [vocal_combined_path]
-                    yield emit("tts", "合成歌声生成完成", {
-                        "vocal_path": vocal_combined_path,
-                        "mode": "synth",
-                    })
-                else:
-                    yield emit("tts", "合成歌声生成失败")
-            else:
-                # TTS人声模式（edge-tts）
-                yield emit("tts", "逐行TTS合成中（native pitch + 逐音符切片）...")
-
-                vocal_combined_path = await VocalGenerator.generate_singing_vocals(
-                    melody, req.lyrics, emotion, req.style,
-                    voice_override=req.voice,
-                    output_dir=vocal_dir,
+                yield emit("vocal", "歌声合成完成", {"mode": "formant", "segments": 1})
+            elif mode in ("synth", "synth_full"):
+                # 历史兼容：旧版 synth 模式即“合成歌声 + 伴奏”
+                yield emit("vocal", "合成歌声（synth 模式）...")
+                vocal_path = await VocalGenerator.generate_synth_singing(
+                    melody, text_for_melody, emotion, style_key, output_dir=vocal_dir
                 )
-
-                if vocal_combined_path and os.path.exists(vocal_combined_path):
-                    vocal_paths = [vocal_combined_path]
-                    logger.info(f"Vocal generated: {vocal_combined_path}")
-                    yield emit("tts", f"人声生成完成（native pitch + 微调）", {
-                        "vocal_path": vocal_combined_path,
-                    })
-                else:
-                    logger.warning(f"Vocal generation failed: path={vocal_combined_path}")
-                    yield emit("tts", "人声生成失败")
+                yield emit("vocal", "歌声合成完成", {"mode": "formant", "segments": 1})
+            elif mode == "speech_full":
+                yield emit("vocal", "生成 TTS 朗读（edge-tts 对照模式）...")
+                try:
+                    vocal_path = await VocalGenerator.generate_speech_lines(
+                        text_for_melody, emotion, style_key,
+                        voice_override=getattr(req, "voice", "") or "", output_dir=vocal_dir,
+                    )
+                    vocal_mode = "speech"
+                    yield emit("vocal", "TTS 朗读生成完成", {"mode": "speech"})
+                except Exception as e:
+                    logger.warning("edge-tts failed (%s), falling back to formant synth", e)
+                    yield emit("vocal", "TTS 不可用，自动回退到本地共振峰合成")
+                    vocal_path = await VocalGenerator.generate_synth_singing(
+                        melody, text_for_melody, emotion, style_key, output_dir=vocal_dir
+                    )
+                    yield emit("vocal", "歌声合成完成", {"mode": "formant"})
             await asyncio.sleep(0)
 
         # ===== Step 6: 混音 =====
-        yield emit("mix", "混音中...")
+        yield emit("mix", "混音与母带处理...")
+        os.makedirs(output_dir, exist_ok=True)
+        output_wav = os.path.join(output_dir, f"{request_id}.wav")
+        inst_vol = float(getattr(req, "instrumental_volume", 0.6))
+        vocal_vol = float(getattr(req, "vocal_volume", 0.85))
 
-        output_ext = ".wav"  # WAV总是可用
-        output_filename = f"{request_id}{output_ext}"
-        output_path = os.path.join(SING_OUTPUT_DIR, output_filename)
-
-        logger.info(f"Mix: mode={req.mode}, instrumental_path={instrumental_path}, vocal_paths={vocal_paths}")
-        logger.info(f"Mix: instrumental_path exists={os.path.exists(instrumental_path) if instrumental_path else False}")
-        logger.info(f"Mix: vocal_paths count={len(vocal_paths)}")
-
-        if req.mode == "vocal_only" and vocal_paths:
+        if mode == "vocal_only":
             result_path = await asyncio.to_thread(
-                AudioMixer.vocal_only, vocal_paths, output_path, req.vocal_volume
+                AudioMixer.vocal_only, [vocal_path] if vocal_path else [], output_wav, vocal_vol
             )
-        elif req.mode == "instrumental" and instrumental_path:
-            from pydub import AudioSegment
-            audio = AudioSegment.from_file(instrumental_path)
-            audio.export(output_path, format="wav")
-            result_path = output_path
-        elif instrumental_path and vocal_paths:
-            result_path = await asyncio.to_thread(
-                AudioMixer.mix, instrumental_path, vocal_paths, output_path,
-                req.instrumental_volume, req.vocal_volume,
-            )
-        elif instrumental_path:
-            from pydub import AudioSegment
-            audio = AudioSegment.from_file(instrumental_path)
-            audio.export(output_path, format="wav")
-            result_path = output_path
+        elif mode == "instrumental" or vocal_path is None:
+            # 伴奏单独输出（重新母带）
+            inst_audio = await asyncio.to_thread(AudioMixer._load, instrumental_path)
+            import numpy as np
+
+            mastered = AudioMixer.master(inst_audio)
+            from agent_os.audio_engine import save_wav
+
+            result_path = WAV = save_wav(mastered, output_wav)
         else:
-            raise ValueError("无法生成音频：无伴奏且无人声")
+            result_path = await asyncio.to_thread(
+                AudioMixer.mix, instrumental_path, [vocal_path], output_wav, inst_vol, vocal_vol
+            )
 
-        yield emit("mix", "混音完成", {"path": result_path})
+        mp3_path = await asyncio.to_thread(AudioMixer.export_mp3, result_path)
+        result_filename = os.path.basename(mp3_path or result_path)
+        yield emit("mix", "混音完成", {"path": result_filename})
         await asyncio.sleep(0)
 
-        # ===== Step 7: 清理临时文件 =====
-        # 保留最终输出，清理中间文件
-        for p in temp_files:
-            if p != result_path and p != SING_OUTPUT_DIR:
-                cleanup_temp_files([p])
+        # 清理中间文件（保留最终输出与可选 mp3）
+        cleanup_temp_files([p for p in temp_files if os.path.abspath(p) not in (os.path.abspath(result_path),)])
+
+        # 定期清理过期产物
+        try:
+            await asyncio.to_thread(
+                prune_output_dir, output_dir,
+                settings.output_retention_hours, settings.max_output_files,
+            )
+        except Exception:
+            pass
 
         # ===== Final =====
-        yield emit("final", "歌曲生成完成", {
-            "audio_url": f"/api/sing/audio/{os.path.basename(result_path)}",
-            "audio_path": result_path,
-            "filename": os.path.basename(result_path),
-            "melody_key": melody.key,
-            "bpm": melody.bpm,
-            "note_count": len(melody.notes),
-            "vocal_segments": len(vocal_paths),
-            "mode": req.mode,
-            "style": template.name,
-            "emotion": emotion,
-            "request_id": request_id,
-        })
+        yield emit(
+            "final",
+            "歌曲生成完成",
+            {
+                "audio_url": f"/api/sing/audio/{result_filename}",
+                "audio_path": result_path,
+                "mp3_url": f"/api/sing/audio/{os.path.basename(mp3_path)}" if mp3_path else "",
+                "filename": result_filename,
+                "format": "mp3" if mp3_path else "wav",
+                "duration": round(melody.duration_seconds, 1),
+                "melody_key": melody.key,
+                "bpm": melody.bpm,
+                "note_count": len([n for n in melody.notes if not n.is_rest]),
+                "vocal_segments": 1 if vocal_path else 0,
+                "vocal_mode": vocal_mode,
+                "mode": mode,
+                "style": music_style.name,
+                "emotion": emotion,
+                "request_id": request_id,
+            },
+        )
 
     except asyncio.TimeoutError:
-        yield emit("error", f"生成超时（{SING_TIMEOUT_SECONDS}秒）", {
-            "request_id": request_id,
-        })
+        yield emit("error", f"生成超时（{SING_TIMEOUT_SECONDS} 秒），请尝试更短的歌词。", {"code": "SING_TIMEOUT"})
+    except ValueError as e:
+        yield emit("error", str(e), {"code": "INVALID_LYRICS"})
     except Exception as e:
-        logger.exception(f"Sing error: {e}")
-        yield emit("error", f"生成失败: {str(e)}", {
-            "request_id": request_id,
-        })
+        logger.exception("sing failed: %s", e)
+        yield emit("error", f"生成失败：{type(e).__name__}", {"code": "SING_ERROR"})
