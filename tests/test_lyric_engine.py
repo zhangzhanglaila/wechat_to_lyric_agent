@@ -312,3 +312,35 @@ def test_double_rhyme_rate():
     lines = ["我从未想过要放弃", "可就是没有办法忘记"]
     assert double_rhyme_rate(lines) == 1.0
     assert double_rhyme_rate(["完全无关的一句", "另外完全不同的话"]) == 0.0
+
+
+def test_rhyme_groups_follow_thirteen_rhymes():
+    from backend.services.lyric_validation import RHYME_GROUPS, _normalize_rhyme, _rhyme_of
+
+    # 发花辙：花/家/沙（a/ia/ua）互押
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "花家沙"} == {"发花"}
+    # 言前辙：天/年/先/元（ian/uan/üan）互押，山（an）也在同辙
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "天年先元山"} == {"言前"}
+    # 江阳辙：想/光/长（iang/uang/ang）互押，与言前辙不同
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "想光长"} == {"江阳"}
+    # 中东辙：风/星/红/中/用（eng/ing/ong/iong）
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "风星红中用"} == {"中东"}
+    # 怀来（来/外）、灰堆（杯/泪/水）、遥条（桥/条/笑）、由求（秋/楼/收）
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "来外"} == {"怀来"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "杯泪水"} == {"灰堆"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "桥条笑"} == {"遥条"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "秋楼收"} == {"由求"}
+    # 衣期（西/鱼/二）、姑苏（书/木/湖）、乜斜（雪/月/姐）、梭波（歌/波/火）
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "西鱼二"} == {"衣期"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "书木湖"} == {"姑苏"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "雪月姐"} == {"乜斜"}
+    assert {_normalize_rhyme(_rhyme_of(c)) for c in "歌波火"} == {"梭波"}
+    # 表外输入保留原值且不抛异常
+    assert _normalize_rhyme("") == ""
+    assert _normalize_rhyme("xyz") == "xyz"
+    # 十三辙共 13 组，且每组至少 1 个韵母
+    assert len(RHYME_GROUPS) == 13
+    assert all(finals for finals in RHYME_GROUPS.values())
+    # 天/年 与 风/星 不同辙 → 押韵检查应判定不押
+    ok, rate = check_rhyme(["我们走过那条街", "风吹过我的耳边"], "all")
+    assert rate < 1.0 or ok is False

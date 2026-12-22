@@ -23,10 +23,11 @@ def _line_final(text: str) -> str:
 
 
 def _rhyme_of(char: str) -> str:
+    """返回单字韵母（pypinyin strict 拼写，便于与十三辙对照表匹配）。"""
     if not char or not re.match(r"[一-鿿]", char):
         return ""
     try:
-        finals = lazy_pinyin(char, style=Style.FINALS, strict=False)
+        finals = lazy_pinyin(char, style=Style.FINALS, strict=True)
         return finals[0] if finals else ""
     except Exception:
         return ""
@@ -107,32 +108,50 @@ def double_rhyme_rate(lines: List[str]) -> float:
     return hits / total if total else 0.0
 
 
+# 十三辙（北方曲艺/歌词常用押韵分组），按 pypinyin strict finals 的韵母拼写归类。
+# 每组分「韵母本身」与「介音 i/u/ü 开头 + 韵腹」：传统上发花(花家)只收 a/ia/ua，
+# 言前收 an/ian/uan/üan，而 iang/uang 归江阳辙；不能简单按韵腹粗暴合并。
+RHYME_GROUPS: Dict[str, List[str]] = {
+    "发花": ["a", "ia", "ua"],
+    "梭波": ["o", "uo", "e", "io"],
+    "乜斜": ["ie", "ve", "ue"],
+    "姑苏": ["u"],
+    "衣期": ["i", "v", "er"],
+    "怀来": ["ai", "uai"],
+    "灰堆": ["ei", "ui", "uei"],
+    "遥条": ["ao", "iao"],
+    "由求": ["ou", "iu", "iou"],
+    "言前": ["an", "ian", "uan", "van"],
+    "人辰": ["en", "in", "uen", "un", "vn"],
+    "江阳": ["ang", "iang", "uang"],
+    "中东": ["eng", "ing", "ong", "iong", "ueng"],
+}
+
+_FINAL_TO_GROUP: Dict[str, str] = {}
+for _group, _finals in RHYME_GROUPS.items():
+    for _f in _finals:
+        _FINAL_TO_GROUP[_f] = _group
+
+
 def _normalize_rhyme(r: str) -> str:
-    """把韵母归到常见押韵大组（十三辙的简化版）。"""
+    """把韵母归到十三辙分组；表外韵母保留原值（同类仍可互押）。"""
     if not r:
         return ""
-    if r in ("iang", "uang", "ang"):
-        return "ang"
-    if r in ("ian", "uan", "ang", "an") or r == "an":
-        return "an"
-    if r in ("ing", "eng", "ong", "iong"):
-        return "eng"
-    if r == "en":
-        return "eng"
-    if r in ("ai", "uai"):
-        return "ai"
-    if r in ("ei", "ui", "uei"):
-        return "ei"
-    if r in ("ao", "iao"):
-        return "ao"
-    if r in ("ou", "iu", "iou"):
-        return "ou"
-    if r in ("ie", "ue", "ve", "üe"):
-        return "ie"
-    # 介音开头（i/u/ü + 韵腹）归并到韵腹
-    if r[0] in "iyu" and len(r) > 1:
-        return _normalize_rhyme(r[1:])
-    return r
+    if r in _FINAL_TO_GROUP:
+        return _FINAL_TO_GROUP[r]
+    # 兼容 pypinyin 非 strict 输出：ui/iu/un 等已是简写，直接查表；包/紧/群算法兜底
+    # 去掉可能的声调数字与空白
+    key = r.strip().lower()
+    if key in _FINAL_TO_GROUP:
+        return _FINAL_TO_GROUP[key]
+    if key.startswith("ü"):
+        key = "v" + key[1:]
+    if key in _FINAL_TO_GROUP:
+        return _FINAL_TO_GROUP[key]
+    # 介音开头但不在表内（罕见）：剥掉介音再查
+    if key[0] in "iyu" and len(key) > 1:
+        return _normalize_rhyme(key[1:])
+    return key
 
 
 def _same_rhyme(a: str, b: str) -> bool:
