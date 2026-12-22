@@ -28,7 +28,6 @@ from typing import Any, Dict, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from backend.config import get_settings  # noqa: E402
 from backend.schemas.generate import GenerateRequest, SectionRewriteRequest  # noqa: E402
 from backend.schemas.sing import SingRequest  # noqa: E402
 from backend.services.generator import stream_generate_async  # noqa: E402
@@ -190,11 +189,10 @@ async def _main(args: argparse.Namespace) -> None:
     else:
         print_result(final, explain=not args.no_explain)
     if audio_path:
-        print(f"歌曲已生成：{audio_path}")
-    else:
-        settings = get_settings()
-        if args.sing:
-            print("未生成音频文件", file=sys.stderr)
+        stream = sys.stderr if args.json else sys.stdout
+        print(f"歌曲已生成：{audio_path}", file=stream)
+    elif args.sing:
+        print("未生成音频文件", file=sys.stderr)
 
 
 def _force_utf8_stdio() -> None:
