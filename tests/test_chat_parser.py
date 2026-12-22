@@ -150,3 +150,69 @@ def test_emotion_and_relationship_in_summary_dict():
     d = summary.to_dict()
     assert d["relationship"] == "恋人"
     assert d["emotion"] in ("warmth", "joy")
+
+
+def test_parse_weflow_txt_export_format():
+    text = (
+        "2024-01-01 12:00:00 '小明'\n新年快乐\n\n"
+        "2024-01-01 12:00:05 '小红'\n新年快乐呀\n\n"
+        "2024-01-02 09:30:00 '小明'\n下周一起看樱花吧\n"
+    )
+    msgs = parse_text(text)
+    assert [m.speaker for m in msgs] == ["小明", "小红", "小明"]
+    assert msgs[0].content == "新年快乐"
+    assert msgs[0].timestamp is not None and msgs[0].timestamp != msgs[1].timestamp
+
+
+def test_parse_weflow_markdown_export_format():
+    text = (
+        "## 2024-01-01 12:00:00 小明\n\n新年快乐\n\n"
+        "## 2024-01-01 12:00:05 小红\n\n> 新年快乐呀\n\n下周一起看樱花吧\n"
+    )
+    msgs = parse_text(text)
+    assert [m.speaker for m in msgs] == ["小明", "小红"]
+    assert msgs[1].content == "新年快乐呀\n下周一起看樱花吧"
+
+
+def test_parse_chatlab_jsonl_format():
+    lines = [
+        json.dumps({"_type": "header", "chatlab": {"version": "1.0"}, "meta": {"name": "测试"}}, ensure_ascii=False),
+        json.dumps({"_type": "member", "platformId": "wxid_1", "accountName": "老周"}, ensure_ascii=False),
+        json.dumps({"_type": "member", "platformId": "wxid_2", "accountName": "阿宁", "groupNickname": "宁宁"}, ensure_ascii=False),
+        json.dumps({"_type": "message", "sender": "wxid_1", "timestamp": 1738713600, "type": "text", "content": "车要开了"}, ensure_ascii=False),
+        json.dumps({"_type": "message", "sender": "wxid_2", "timestamp": 1738713700, "type": "text", "content": "把伞带上"}, ensure_ascii=False),
+        json.dumps({"_type": "message", "sender": "wxid_1", "timestamp": 1738713800, "type": "text", "content": "不用了你留着"}, ensure_ascii=False),
+    ]
+    msgs = parse_any("\n".join(lines))
+    assert [m.speaker for m in msgs] == ["老周", "宁宁", "老周"]
+    assert msgs[0].content == "车要开了"
+
+
+def test_parse_jsonl_invalid_falls_back_to_text():
+    text = '{"broken json line"\n小明：你好\n小红：你好呀\n小明：明天见'
+    msgs = parse_any(text)
+    assert len(msgs) >= 2
+    assert any(m.speaker == "小明" for m in msgs)
+
+
+def test_parse_weflow_arkme_json_senders():
+    data = {
+        "weflow": {"version": "1.0", "format": "arkme-json"},
+        "session": {"wxid": "wxid_a", "displayName": "小美"},
+        "senders": [
+            {"senderID": 1, "wxid": "wxid_a", "displayName": "阿明", "nickname": "阿明"},
+            {"senderID": 2, "wxid": "wxid_b", "displayName": "小美", "nickname": "小美", "groupNickname": "美美"},
+        ],
+        "messages": [
+            {"createTime": 1738713600, "type": "text", "content": "新年快乐", "isSend": 0, "senderID": 1},
+            {"createTime": 1738713700, "type": "text", "content": "新年快乐呀", "isSend": 0, "senderID": 2},
+        ],
+    }
+    msgs = parse_json(data)
+    assert [m.speaker for m in msgs] == ["阿明", "美美"]
+
+
+def test_parse_text_strips_bom():
+    text = "﻿小明：新年快乐\n小红：新年快乐呀\n"
+    msgs = parse_any(text)
+    assert [m.speaker for m in msgs] == ["小明", "小红"]

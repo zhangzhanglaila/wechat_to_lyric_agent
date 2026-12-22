@@ -1,6 +1,6 @@
 """
 Chat record parsing: plain text, WeChat export text, generic JSON, WeFlow API
-and ChatLab export formats.
+and ChatLab / WeFlow export formats (TXT / Markdown / JSONL / ArkMe JSON).
 """
 from __future__ import annotations
 
@@ -82,6 +82,14 @@ _WECHAT_HEADER = re.compile(
 _DATE_LINE = re.compile(
     r"^\s*(?P<ts>\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?)\s*$"
 )
+# WeFlow TXT 导出：`2024-01-01 12:00:00 '小明'`
+_WEFLOW_TXT_HEADER = re.compile(
+    r"^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+['‘’\"“”](?P<speaker>.+?)['‘’\"“”]\s*$"
+)
+# WeFlow Markdown 导出：`## 2024-01-01 12:00:00 小明`
+_MARKDOWN_HEADER = re.compile(
+    r"^##\s+(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(?P<speaker>.+?)\s*$"
+)
 
 # 时间本身不像说话人
 def _looks_like_speaker(name: str) -> bool:
@@ -95,6 +103,28 @@ def _looks_like_speaker(name: str) -> bool:
     return True
 
 
+def _is_any_header(line: str) -> bool:
+    return bool(
+        _WECHAT_HEADER.match(line)
+        or _WEFLOW_TXT_HEADER.match(line)
+        or _MARKDOWN_HEADER.match(line)
+    )
+
+
+def _clean_markdown_body(lines: List[str]) -> str:
+    """去掉 Markdown 导出里的引用前缀（`> `）与首尾空白，保留引用内容文本。"""
+    out: List[str] = []
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("> "):
+            s = s[2:].strip()
+        elif s == ">":
+            continue
+        if s:
+            out.append(s)
+    return "\n".join(out).strip()
+
+
 def parse_text(text: str) -> List[ChatMessage]:
     """
     解析纯文本聊天记录。
@@ -102,9 +132,12 @@ def parse_text(text: str) -> List[ChatMessage]:
     支持：
     - `小明：新年快乐`
     - 微信导出样式：`小明 2024-01-01 12:00:00` 换行 `内容`
+    - WeFlow TXT 导出：`2024-01-01 12:00:00 '小明'` 换行 `内容`
+    - WeFlow Markdown 导出：`## 2024-01-01 12:00:00 小明` 换行 `内容`（引用块 `> ` 自动去掉）
     - 顶部单独时间戳行（如示例文件）会被当作时间背景，忽略作为消息
     """
     messages: List[ChatMessage] = []
+    text = text.lstrip("\ufeff")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     current_ts: Optional[float] = None
     i = 0
@@ -120,18 +153,66 @@ def parse_text(text: str) -> List[ChatMessage]:
             current_ts = _to_timestamp(date_match.group("ts"))
             continue
 
-        header = _WECHAT_HEADER.match(line)
-        if header and _looks_like_speaker(header.group("speaker")):
-            # 下一行（或下一非空行）是内容
+        md_header = _MARKDOWN_HEADER.match(line)
+        if md_header and _looks_like_speaker(md_header.group("speaker")):
             content_lines: List[str] = []
             while i < len(lines):
                 nxt = lines[i].strip()
                 if not nxt:
                     i += 1
                     continue
-                if _WECHAT_HEADER.match(nxt) or _SPEAKER_LINE.match(nxt):
+                if _is_any_header(nxt) or _DATE_LINE.match(nxt):
+                    break
+                content_lines.append(lines[i])
+                i += 1
+            content = _clean_markdown_body(content_lines)
+            if content:
+                messages.append(
+                    ChatMessage(
+                        speaker=md_header.group("speaker").strip(),
+                        content=content,
+                        timestamp=_to_timestamp(md_header.group("ts")),
+                        msg_type=_classify_content(content),
+                    )
+                )
+            continue
+
+        wf_header = _WEFLOW_TXT_HEADER.match(line)
+        if wf_header and _looks_like_speaker(wf_header.group("speaker")):
+            content_lines = []
+            while i < len(lines):
+                nxt = lines[i].strip()
+                if not nxt:
+                    i += 1
+                    continue
+                if _is_any_header(nxt) or _SPEAKER_LINE.match(nxt) or _DATE_LINE.match(nxt):
                     break
                 content_lines.append(nxt)
+                i += 1
+            content = "\n".join(content_lines).strip()
+            if content:
+                messages.append(
+                    ChatMessage(
+                        speaker=wf_header.group("speaker").strip(),
+                        content=content,
+                        timestamp=_to_timestamp(wf_header.group("ts")),
+                        msg_type=_classify_content(content),
+                    )
+                )
+            continue
+
+        header = _WECHAT_HEADER.match(line)
+        if header and _looks_like_speaker(header.group("speaker")):
+            # 下一行（或下一非空行）是内容
+            content_lines = []
+            while i < len(lines):
+                nxt = lines[i].strip()
+                if not nxt:
+                    i += 1
+                    continue
+                if _is_any_header(nxt) or _SPEAKER_LINE.match(nxt) or _DATE_LINE.match(nxt):
+                    break
+                content_lines.append(lines[i])
                 i += 1
             content = "\n".join(content_lines).strip()
             if content:
@@ -209,40 +290,37 @@ def _resolve_sender(msg: Dict[str, Any], names: Dict[str, str]) -> str:
     )
 
 
-def parse_json(data: Any) -> List[ChatMessage]:
-    """
-    解析 JSON 聊天数据。
+def _collect_members(data: Dict[str, Any]) -> Dict[str, str]:
+    """收集 members[] 与 WeFlow ArkMe senders[] 的 id → 显示名映射。"""
+    mapping: Dict[str, str] = {}
+    for m in data.get("members") or []:
+        if not isinstance(m, dict):
+            continue
+        pid = str(_pick(m, "platformId", "wxid", "username", "id", default="") or "")
+        name = (
+            str(_pick(m, "groupNickname", default="") or "")
+            or str(_pick(m, "accountName", "displayName", "nickname", "name", default="") or "")
+        )
+        if pid and name:
+            mapping[pid] = name
+    for s in data.get("senders") or []:
+        if not isinstance(s, dict):
+            continue
+        sid = str(_pick(s, "senderID", "wxid", "id", default="") or "")
+        name = (
+            str(_pick(s, "groupNickname", default="") or "")
+            or str(_pick(s, "displayName", "nickname", "accountName", "name", default="") or "")
+        )
+        if sid and name:
+            mapping.setdefault(sid, name)
+    return mapping
 
-    兼容：
-    - `[...]` 消息数组
-    - WeFlow API 响应 `{"messages": [...]}`（字段 senderUsername / isSend / createTime / content）
-    - ChatLab 导出 `{"members": [...], "messages": [...]}`
-    """
-    members: Dict[str, str] = {}
-    raw_messages: List[Dict[str, Any]] = []
 
-    if isinstance(data, str):
-        data = json.loads(data)
-
-    if isinstance(data, dict):
-        raw_messages = list(data.get("messages") or [])
-        for m in data.get("members") or []:
-            if not isinstance(m, dict):
-                continue
-            pid = str(_pick(m, "platformId", "wxid", "username", "id", default="") or "")
-            name = (
-                str(_pick(m, "groupNickname", default="") or "")
-                or str(_pick(m, "accountName", "displayName", "nickname", "name", default="") or "")
-            )
-            if pid and name:
-                members[pid] = name
-    elif isinstance(data, list):
-        raw_messages = [m for m in data if isinstance(m, dict)]
-    else:
-        raise ValueError("不支持的 JSON 结构：需要消息数组或包含 messages 的对象")
-
+def _messages_from_raw(raw_messages: List[Dict[str, Any]], members: Dict[str, str]) -> List[ChatMessage]:
     messages: List[ChatMessage] = []
     for m in raw_messages:
+        if not isinstance(m, dict):
+            continue
         content = _pick(m, "parsedContent", "content", "text", "message", "msg", default="")
         if content is None:
             continue
@@ -250,6 +328,11 @@ def parse_json(data: Any) -> List[ChatMessage]:
         if not content:
             continue
         speaker = _resolve_sender(m, members)
+        # ArkMe JSON：消息只有 senderID，需要查 senders 表
+        if speaker in ("", "我") or speaker == str(_pick(m, "senderID", default="")):
+            sid = str(_pick(m, "senderID", default="") or "")
+            if sid and sid in members:
+                speaker = members[sid]
         ts = _to_timestamp(_pick(m, "createTime", "timestamp", "time", "date", "ts"))
         is_send = bool(_pick(m, "isSend", "is_send", default=False))
         msg_type = str(_pick(m, "type", default="") or "")
@@ -263,16 +346,81 @@ def parse_json(data: Any) -> List[ChatMessage]:
     return messages
 
 
+def _parse_jsonl(text: str) -> Optional[List[ChatMessage]]:
+    """解析 ChatLab JSONL（每行一个对象，`_type` = header / member / message）。"""
+    rows: List[Dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        rows.append(obj)
+    if not rows or not any(r.get("_type") in ("member", "message") for r in rows):
+        return None
+    members: Dict[str, str] = {}
+    raw_messages: List[Dict[str, Any]] = []
+    for r in rows:
+        kind = r.get("_type")
+        if kind == "member":
+            pid = str(_pick(r, "platformId", "wxid", "username", "id", default="") or "")
+            name = (
+                str(_pick(r, "groupNickname", default="") or "")
+                or str(_pick(r, "accountName", "displayName", "nickname", "name", default="") or "")
+            )
+            if pid and name:
+                members[pid] = name
+        elif kind in ("message", None):
+            raw_messages.append(r)
+    return _messages_from_raw(raw_messages, members)
+
+
+def parse_json(data: Any) -> List[ChatMessage]:
+    """
+    解析 JSON 聊天数据。
+
+    兼容：
+    - `[...]` 消息数组
+    - WeFlow API 响应 / 详细导出 `{"weflow": ..., "session": ..., "messages": [...]}`
+      （字段 senderUsername / isSend / createTime / content）
+    - WeFlow ArkMe JSON `{"senders": [...], "messages": [{"senderID": 1, ...}]}`
+    - ChatLab 导出 `{"members": [...], "messages": [...]}` 以及 JSONL 变体
+    """
+    if isinstance(data, str):
+        stripped = data.strip()
+        if "\n" in stripped and stripped.startswith("{"):
+            jsonl = _parse_jsonl(stripped)
+            if jsonl is not None:
+                return jsonl
+        data = json.loads(stripped)
+
+    members: Dict[str, str] = {}
+    raw_messages: List[Dict[str, Any]] = []
+
+    if isinstance(data, dict):
+        raw_messages = list(data.get("messages") or [])
+        members = _collect_members(data)
+    elif isinstance(data, list):
+        raw_messages = [m for m in data if isinstance(m, dict)]
+    else:
+        raise ValueError("不支持的 JSON 结构：需要消息数组或包含 messages 的对象")
+
+    return _messages_from_raw(raw_messages, members)
+
 def parse_any(data: Any) -> List[ChatMessage]:
     """统一入口：自动判断文本或 JSON 结构。"""
     if isinstance(data, (list, dict)):
         return parse_json(data)
-    text = str(data or "").strip()
+    text = str(data or "").lstrip("\ufeff").strip()
     if not text:
         return []
     if text[0] in "[{":
         try:
-            return parse_json(json.loads(text))
+            return parse_json(text)
         except (json.JSONDecodeError, ValueError):
             pass
     return parse_text(text)

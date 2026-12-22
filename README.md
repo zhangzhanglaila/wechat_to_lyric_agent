@@ -60,8 +60,8 @@
 ### 1. 聊天记录理解（借鉴 [WeFlow](https://github.com/hicccc77/WeFlow)）
 
 - 支持三种输入：纯文本 `昵称：内容`、微信导出样式（`昵称 2024-01-01 12:00:00` + 换行内容）、JSON
-- 兼容 **WeFlow HTTP API** 消息格式（`senderUsername/accountName/groupNickname/isSend/createTime`，显示名回退链与 WeFlow 一致）
-- 兼容 **ChatLab** 导出格式（`members[] + messages[]`）
+- 兼容 **WeFlow** 导出格式：TXT（`2024-01-01 12:00:00 '昵称'` + 换行内容）、Markdown（`## 时间 昵称`，自动去掉引用块 `> `）、详细 JSON（`senderUsername/accountName/groupNickname/isSend/createTime`，显示名回退链与 WeFlow 一致）、ArkMe JSON（`senders[] + senderID`）
+- 兼容 **ChatLab** 导出格式（`members[] + messages[]` 及 JSONL 逐行变体）
 - 抽取并展示：说话人占比、高频词（jieba 词性过滤）、原话金句、最后一条消息、时间跨度、情绪倾向（加权词典 + 否定词翻转 + 最长匹配）、关系推测（恋人/朋友/家人/同事/同学）
 - 歌词 prompt 强制引用至少 2~3 个聊天素材，拒绝空泛抒情
 
