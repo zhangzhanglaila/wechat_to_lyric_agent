@@ -17,6 +17,10 @@
             <span class="w-2 h-2 rounded-full" :class="llmStatus === 'ok' ? 'bg-green-500' : llmStatus === 'error' ? 'bg-red-500' : 'bg-gray-400'"></span>
             <span class="text-text-secondary">{{ llmStatusText }}</span>
           </button>
+          <button @click="showHistory = !showHistory"
+                  class="text-xs px-3 py-1.5 rounded-full border border-border-light hover:border-bilibili-blue transition-colors text-text-secondary">
+            🕘 历史 <span v-if="historyItems.length">({{ historyItems.length }})</span>
+          </button>
           <a href="/docs" target="_blank" class="hidden md:inline text-xs text-text-tertiary hover:text-bilibili-blue">API 文档</a>
         </div>
       </div>
@@ -182,6 +186,14 @@
       <!-- Right: Results -->
       <div class="lg:col-span-8 flex flex-col gap-4">
 
+        <HistoryPanel
+          v-if="showHistory"
+          :items="historyItems"
+          @restore="restoreHistory"
+          @remove="removeHistory"
+          @clear="clearHistory"
+        />
+
         <ChatSummaryCard v-if="chatSummary" :summary="chatSummary" />
 
         <LivePipeline v-if="loading || pipelineSteps.length > 0" :steps="pipelineSteps" title="Lyric Pipeline" />
@@ -189,6 +201,7 @@
         <div v-if="errorMessage" class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
           <div class="font-semibold mb-1">生成失败</div>
           <div>{{ errorMessage }}</div>
+          <div v-if="errorHint" class="mt-1 text-xs text-red-500">{{ errorHint }}</div>
           <div v-if="requestId" class="mt-2 text-xs text-red-400">Request ID: {{ requestId }}</div>
           <button @click="generate" class="mt-2 text-xs px-3 py-1 rounded border border-red-300 hover:bg-red-100">重试</button>
         </div>
@@ -232,6 +245,7 @@
         <div v-if="singErrorMessage" class="bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-600">
           <div class="font-semibold mb-1">唱歌失败</div>
           <div>{{ singErrorMessage }}</div>
+          <div v-if="singErrorHint" class="mt-1 text-xs text-red-500">{{ singErrorHint }}</div>
           <button @click="sing" class="mt-2 text-xs px-3 py-1 rounded border border-red-300 hover:bg-red-100">重试</button>
         </div>
 
@@ -264,6 +278,7 @@ import { ref, computed } from 'vue'
 import LivePipeline from './components/LivePipeline.vue'
 import ResultComparison from './components/ResultComparison.vue'
 import ChatSummaryCard from './components/ChatSummaryCard.vue'
+import HistoryPanel from './components/HistoryPanel.vue'
 
 const EXAMPLE_CHAT = `小明：亲爱的，新年快乐！
 小红：新年快乐呀～今年是我们在一起的第三年了
@@ -313,6 +328,107 @@ let singController = null
 // section rewrite state
 const rewritingIndex = ref(null)
 const rewriteError = ref('')
+
+// history state
+const HISTORY_KEY = 'w2s_history_v1'
+const HISTORY_LIMIT = 20
+const showHistory = ref(false)
+const historyItems = ref(loadHistory())
+const errorCode = ref('')
+const singErrorCode = ref('')
+
+const ERROR_HINTS = {
+  EMPTY_INPUT: '请先粘贴聊天记录或输入主题。',
+  LLM_NOT_CONFIGURED: '还没有配置 LLM：复制 .env.example 为 .env 并填入 OPENAI_API_KEY，或设置 DEMO_MODE=1 使用内置样例。',
+  LLM_AUTH_ERROR: 'API Key 无效或无权限：检查 .env 中的 OPENAI_API_KEY / OPENAI_API_BASE / MODEL_NAME。',
+  LLM_RATE_LIMIT: '请求被限流，请稍等几十秒后重试。',
+  LLM_TIMEOUT: '模型响应超时，可以重试或换用更短的输入。',
+  GENERATION_ERROR: '生成过程出错，请重试；如持续失败请查看服务端日志。',
+  SING_TIMEOUT: '歌曲生成超时，尝试缩短歌词或减少段落。',
+  INVALID_LYRICS: '歌词格式有误或为空，请先生成或粘贴有效歌词。',
+  SING_ERROR: '唱歌过程出错，请重试。',
+  INTERNAL_ERROR: '服务内部错误，请查看服务端日志。',
+  EMPTY_LYRICS: '歌词为空，请先点击「生成歌词」。',
+}
+
+const errorHint = computed(() => ERROR_HINTS[errorCode.value] || '')
+const singErrorHint = computed(() => ERROR_HINTS[singErrorCode.value] || '')
+
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    return Array.isArray(arr) ? arr : []
+  } catch {
+    return []
+  }
+}
+
+function persistHistory(next) {
+  historyItems.value = next.slice(0, HISTORY_LIMIT)
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historyItems.value))
+  } catch {}
+}
+
+function saveHistory(data) {
+  if (!data || !data.title) return
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    created_at: new Date().toLocaleString('zh-CN', { hour12: false }),
+    title: data.title,
+    style: data.style || '',
+    style_key: data.style_key || '',
+    bpm: data.bpm || 0,
+    emotion: data.emotion || '',
+    hook: data.hook || '',
+    score: data.optimized_score,
+    path: data.path || '',
+    result: {
+      title: data.title,
+      style: data.style || '',
+      style_key: data.style_key || '',
+      bpm: data.bpm || 0,
+      emotion: data.emotion || '',
+      mode: data.mode || 'lyrics',
+      path: data.path || '',
+      story: data.story || {},
+      sections: data.sections || [],
+      hook: data.hook || '',
+      lyric_text: data.lyric_text || '',
+      lyric_marked: data.lyric_marked || '',
+      lrc: data.lrc || '',
+      optimized_text: data.optimized_text || '',
+      optimized_hook: data.optimized_hook || '',
+      optimized_score: data.optimized_score || 0,
+      optimized_score_details: data.optimized_score_details || {},
+      explanation: data.explanation || null,
+      candidates: data.candidates || [],
+      chat_summary: data.chat_summary || null,
+      observability: data.observability || null,
+    },
+  }
+  const deduped = historyItems.value.filter((x) => x.title !== entry.title || x.created_at !== entry.created_at)
+  persistHistory([entry, ...deduped])
+}
+
+function restoreHistory(item) {
+  if (!item?.result) return
+  result.value = item.result
+  streamingText.value = item.result.optimized_text || ''
+  chatSummary.value = item.result.chat_summary || null
+  pipelineSteps.value = []
+  errorMessage.value = ''
+  showHistory.value = false
+}
+
+function removeHistory(id) {
+  persistHistory(historyItems.value.filter((x) => x.id !== id))
+}
+
+function clearHistory() {
+  persistHistory([])
+}
 
 const lyricForSing = computed(() => {
   if (result.value?.lyric_marked) return result.value.lyric_marked
@@ -372,6 +488,7 @@ async function generate() {
   result.value = null
   streamingText.value = ''
   errorMessage.value = ''
+  errorCode.value = ''
   requestId.value = ''
   chatSummary.value = null
   elapsedSeconds.value = 0
@@ -432,6 +549,7 @@ async function generate() {
         }
         if (evt.step === 'error') {
           errorMessage.value = evt.msg || '生成失败'
+          errorCode.value = evt.data?.code || ''
           loading.value = false
           try { await reader.cancel() } catch {}
           return
@@ -439,6 +557,7 @@ async function generate() {
         if (evt.step === 'final') {
           result.value = evt.data
           streamingText.value = evt.data?.optimized_text || streamingText.value
+          saveHistory(evt.data)
         }
       }
     }
@@ -527,6 +646,7 @@ async function sing() {
   singFilename.value = ''
   singMeta.value = ''
   singErrorMessage.value = ''
+  singErrorCode.value = ''
   singController = new AbortController()
 
   const payload = {
@@ -569,6 +689,7 @@ async function sing() {
 
         if (evt.step === 'error') {
           singErrorMessage.value = evt.msg || '演唱失败'
+          singErrorCode.value = evt.data?.code || ''
           singing.value = false
           try { await reader.cancel() } catch {}
           return
