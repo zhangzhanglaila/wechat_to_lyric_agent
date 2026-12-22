@@ -32,14 +32,37 @@ logger = logging.getLogger(__name__)
 # ==================== 配置 ====================
 
 SOUNDFONT_URL = "https://www.synthfont.com/TimGM6mb.sf2"
-DEFAULT_SOUNDFONT_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "assets", "soundfonts", "TimGM6mb.sf2",
-)
-SING_OUTPUT_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "output", "sing",
-)
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_SOUNDFONT_PATH = os.path.join(_PROJECT_ROOT, "assets", "soundfonts", "TimGM6mb.sf2")
+SING_OUTPUT_DIR = os.path.join(_PROJECT_ROOT, "output", "sing")
+
+
+def _resolve_setting_path(value: str, default_rel: str) -> str:
+    """把配置里的相对路径解析到项目根目录。"""
+    p = value or default_rel
+    return p if os.path.isabs(p) else os.path.join(_PROJECT_ROOT, p)
+
+
+def get_soundfont_path() -> str:
+    """统一从 backend.config（含 .env）读取 soundfont 路径；配置不可用时回退默认值。"""
+    try:
+        from backend.config import get_settings
+
+        return str(get_settings().soundfont_path_resolved)
+    except Exception:
+        env_path = os.getenv("SOUNDFONT_PATH")
+        return _resolve_setting_path(env_path, os.path.join("assets", "soundfonts", "TimGM6mb.sf2")) if env_path else DEFAULT_SOUNDFONT_PATH
+
+
+def get_sing_output_dir() -> str:
+    """统一从 backend.config（含 .env）读取输出目录；配置不可用时回退默认值。"""
+    try:
+        from backend.config import get_settings
+
+        return str(get_settings().sing_output_path)
+    except Exception:
+        env_path = os.getenv("SING_OUTPUT_DIR")
+        return _resolve_setting_path(env_path, os.path.join("output", "sing")) if env_path else SING_OUTPUT_DIR
 
 # 可选：edge-tts 声音映射（仅 speech 模式 / 用户显式选择时使用）
 TTS_VOICE_MAP = {
@@ -70,7 +93,7 @@ SR = 44100
 
 
 def _ensure_output_dir() -> None:
-    os.makedirs(SING_OUTPUT_DIR, exist_ok=True)
+    os.makedirs(get_sing_output_dir(), exist_ok=True)
 
 
 # ==================== 通用音频工具 ====================
@@ -338,7 +361,7 @@ class MidiSynthesizer:
     @staticmethod
     def midi_to_audio(midi_path: str, output_path: str, soundfont: str = "") -> str:
         """MIDI 转音频：FluidSynth+Soundfont → pretty_midi 分轨合成 → numpy 波形回退。"""
-        sf_path = soundfont or os.getenv("SOUNDFONT_PATH", DEFAULT_SOUNDFONT_PATH)
+        sf_path = soundfont or get_soundfont_path()
         try:
             return MidiSynthesizer._synth_with_fluidsynth(midi_path, output_path, sf_path)
         except Exception as e:
@@ -965,7 +988,7 @@ def ensure_soundfont() -> str:
     """确保 soundfont 可用；不存在则尝试下载；失败返回空字符串。"""
     import urllib.request
 
-    sf_path = os.getenv("SOUNDFONT_PATH", DEFAULT_SOUNDFONT_PATH)
+    sf_path = get_soundfont_path()
     if os.path.exists(sf_path):
         try:
             with open(sf_path, "rb") as f:

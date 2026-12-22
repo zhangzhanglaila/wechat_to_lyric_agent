@@ -265,3 +265,15 @@ def test_melody_notes_carry_tone_and_reproducible():
     assert all(0 <= n.tone <= 4 for n in sung)
     assert sum(1 for n in sung if n.tone in (1, 2, 3, 4)) > len(sung) * 0.7
     assert [(n.pitch, n.tone) for n in melody.notes] == [(n.pitch, n.tone) for n in melody2.notes]
+
+
+def test_audio_engine_paths_follow_settings(monkeypatch, tmp_path):
+    from agent_os.audio_engine import get_sing_output_dir, get_soundfont_path
+
+    from backend.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "sing_output_dir", str(tmp_path / "out"))
+    monkeypatch.setattr(settings, "soundfont_path", str(tmp_path / "sf.sf2"))
+    assert get_sing_output_dir() == str(tmp_path / "out")
+    assert get_soundfont_path() == str(tmp_path / "sf.sf2")
