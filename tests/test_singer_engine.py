@@ -234,3 +234,34 @@ def test_export_mp3_returns_none_without_ffmpeg(tmp_path, monkeypatch):
     wav = save_wav(np.zeros(SR), str(tmp_path / "x.wav"), SR)
     monkeypatch.setattr(_shutil, "which", lambda name: None)
     assert AudioMixer.export_mp3(wav) is None
+
+
+def test_tone_of_char_and_tone_contour():
+    from agent_os.melody_generator import _apply_tone_contour, _tone_of_char
+
+    assert _tone_of_char("妈") == 1
+    assert _tone_of_char("麻") == 2
+    assert _tone_of_char("马") == 3
+    assert _tone_of_char("骂") == 4
+    assert 0 <= _tone_of_char("了") <= 4
+    assert _tone_of_char("a") == 0
+
+    scale = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"]
+    # 3/4 声：上行后回落（idx=4 且 prev=2 -> 3）
+    assert _apply_tone_contour(scale, 4, 3, 2) == 3
+    assert _apply_tone_contour(scale, 4, 4, 4) == 3
+    # 1/2 声：下行后回升（idx=2 且 prev=4 -> 3）
+    assert _apply_tone_contour(scale, 2, 1, 4) == 3
+    assert _apply_tone_contour(scale, 0, 2, None) == 0  # 行首不调整
+    # 边界不越界
+    assert _apply_tone_contour(scale, 0, 4, 1) == 0
+    assert _apply_tone_contour(scale, len(scale) - 1, 1, 0) <= len(scale) - 1
+
+
+def test_melody_notes_carry_tone_and_reproducible():
+    melody = generate_melody(LYRICS, MusicStyle(name="抖音伤感", bpm=92, key="A_minor"))
+    melody2 = generate_melody(LYRICS, MusicStyle(name="抖音伤感", bpm=92, key="A_minor"))
+    sung = [n for n in melody.notes if not n.is_rest and n.lyric]
+    assert all(0 <= n.tone <= 4 for n in sung)
+    assert sum(1 for n in sung if n.tone in (1, 2, 3, 4)) > len(sung) * 0.7
+    assert [(n.pitch, n.tone) for n in melody.notes] == [(n.pitch, n.tone) for n in melody2.notes]

@@ -15,6 +15,7 @@ import math
 import random
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 # ==================== 数据结构 ====================
@@ -28,6 +29,7 @@ class NoteSpec:
     start_beat: float = 0.0
     section: str = "verse"
     midi: int = 0
+    tone: int = 0      # 普通话声调 1-4（0=轻声/非汉字）
 
     @property
     def is_rest(self) -> bool:
@@ -211,6 +213,48 @@ def _seed_for(lyrics: str, style: MusicStyle) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+@lru_cache(maxsize=4096)
+def _tone_of_char(char: str) -> int:
+    """返回汉字的普通话声调 1-4；轻声/非汉字返回 0。"""
+    if not re.match(r"[一-鿿]", char):
+        return 0
+    try:
+        from pypinyin import Style, lazy_pinyin
+
+        tones = lazy_pinyin(char, style=Style.TONE3, strict=False)
+        if not tones:
+            return 0
+        m = re.search(r"([1-4])$", tones[0])
+        return int(m.group(1)) if m else 0
+    except Exception:
+        return 0
+
+
+def _apply_tone_contour(scale: List[str], idx: int, tone: int, prev_idx: Optional[int]) -> int:
+    """
+    轻量「依字行腔」：
+    - 3 声（上声）/ 4 声（去声）倾向下行或回落到低音
+    - 1 声（阴平）/ 2 声（阳平）倾向上行或保持
+    只在当前候选 ±1 个音级内调整，不破坏和弦骨架与重复段一致性。
+    """
+    n = len(scale)
+    if n <= 1 or tone not in (1, 2, 3, 4):
+        return idx
+    if tone in (3, 4):
+        if prev_idx is not None and idx > prev_idx and idx - 1 >= 0:
+            return idx - 1
+        if prev_idx is not None and idx == prev_idx and idx > 0:
+            return idx - 1
+        if prev_idx is not None and idx < prev_idx and idx - 1 >= 0:
+            return idx - 1
+    else:  # 1 / 2 声
+        if prev_idx is not None and idx < prev_idx and idx + 1 < n:
+            return idx + 1
+        if prev_idx is not None and idx == prev_idx and idx + 1 < n:
+            return idx + 1
+    return idx
+
+
 def _section_motif(section_type: str, scale: List[str], rng: random.Random, pattern: str) -> List[int]:
     """生成段落动机：返回相对轮廓（音级步进），同类型段落复用。"""
     if section_type in ("chorus", "hook"):
@@ -325,6 +369,7 @@ def generate_melody(
             if not chars:
                 continue
             durations = _durations_for_line(len(chars), style.lyric_density, rng)
+            prev_idx_in_line: Optional[int] = None
             # 按实际拍位确定和弦
             for i, ch in enumerate(chars):
                 current_beat = beat + sum(durations[:i])
@@ -336,6 +381,10 @@ def generate_melody(
                 # 行首 / 偶数拍吸附和弦音
                 if i == 0 or abs(rel_beat % 4) < 0.01 or abs(rel_beat % 2) < 0.01:
                     m_idx = _chord_tone_idx(scale, chord, m_idx)
+                # 依字行腔：按字的声调微调旋律走向
+                tone = _tone_of_char(ch)
+                m_idx = _apply_tone_contour(scale, m_idx, tone, prev_idx_in_line)
+                prev_idx_in_line = m_idx
                 pitch = scale[m_idx]
                 notes.append(
                     NoteSpec(
@@ -345,6 +394,7 @@ def generate_melody(
                         start_beat=current_beat,
                         section=sec_type,
                         midi=pitch_to_midi(pitch),
+                        tone=tone,
                     )
                 )
                 added += 1
